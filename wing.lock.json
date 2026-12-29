@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "version": "1.0.0-dev.1",
+  "rust": "1.100.0",
+  "sources": {
+    "rustyfiles": {
+      "repo": "gelenmedya/rustyfiles",
+      "commit": "f64254b4266e63ea3f983492613996b239dc37a7",
+      "version": "1.3.5",
+      "license": "MIT"
+    },
+    "Argus": {
+      "repo": "Ray-lea/Argus",
+      "commit": "93879341c36fbc234654d6594be4fe9e6bf06f84",
+      "version": "0.10.0",
+      "license": "AGPL-3.0-or-later"
+    },
+    "LeopardWM": {
+      "repo": "laguna821/LeopardWM",
+      "commit": "677a9225d9a731f1c6ddf7248071cd242b9b1ebc",
+      "version": "0.4.7-fork",
+      "license": "GPL-3.0"
+    },
+    "WinRust": {
+      "repo": "HuhDept/WinRust",
+      "commit": "b2ee254914cfebaad4c1947e008626592fca28b8",
+      "version": "0.9.0",
+      "license": "MIT OR Apache-2.0"
+    },
+    "smooth": {
+      "repo": "fursonek/smooth",
+      "commit": "f8599a83c7216d11eca02cb884f4af203839281f",
+      "version": "0.6.0",
+      "license": "GPL-3.0-only"
+    }
+  },
+  "downloads": {
+    "Argus": {
+      "url": "https://github.com/Ray-lea/Argus/releases/download/v0.10.0/Argus_0.10.0_x64.exe",
+      "sha256": "8f7a86405e7ac0cd9d9dcf28151a664c95ab430f9cb5025bc734effc5550e3e4"
+    },
+    "PowerShell": {
+      "sha256": "6be9b24d7675e053209e4c7a388f01524d95c8eb083523b45ee40523d91a463a",
+      "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x64.zip"
+    }
+  }
+}

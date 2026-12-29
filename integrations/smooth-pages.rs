@@ -1,0 +1,51 @@
+// In the Smooth settings view, reuse its native rows, keyboard focus and scroll container.
+fn wing_rows(l: &mut List, group: u64) {
+    use crate::wing_options::{catalog, draft, label};
+    let d = draft();
+    if d.changed() {
+        l.choose(label("Unsaved changes|변경 사항"), label("Applies to all four pages|네 메뉴의 변경 사항을 함께 적용합니다."), &[
+            (label("Discard|취소").into(), false, Act::Wing("undo", 0)),
+            (label("Apply|적용").into(), false, Act::Wing("apply", 0)),
+        ]);
+    } else {
+        l.note(label("Change any option, then apply once. The bar may restart.|항목을 바꾼 뒤 한 번에 적용하세요. 적용 중 작업표시줄이 다시 시작될 수 있습니다."));
+    }
+    for (i, f) in catalog().iter().enumerate() {
+        if f["group"].as_u64() != Some(group) { continue; }
+        let heading = match f["key"].as_str().unwrap() {
+            "bar" => "Smooth", "wm" => "LeopardWM", "files" => "RustyFiles",
+            "note" => "WinRust", "shot" => "Wing Capture", "argus" => "Argus",
+            "associations" => "Windows", "login" => "Achmage Wing", _ => "",
+        };
+        if !heading.is_empty() { l.section(heading); }
+        let title = label(f["label"].as_str().unwrap());
+        if d.enabled(i) {
+            l.switch(title, label(f["detail"].as_str().unwrap()), d.selected[i], Act::Wing("toggle", i));
+        } else {
+            let reason = if !d.stacked && f["stacked"] == true {
+                label("Requires vertically stacked monitors|상하 모니터에서 사용할 수 있습니다.").to_string()
+            } else {
+                let parent = label(catalog()[d.parent(i).unwrap()]["label"].as_str().unwrap());
+                format!("{}  ·  {}", parent, label("Enable first|먼저 켜세요"))
+            };
+            drop(l.row(title, &reason, 0.0));
+        }
+    }
+    if group == 1 {
+        if d.original[9] {
+            l.button("RustyFiles",label("Search from the folder or Home|현재 폴더 또는 홈에서 검색합니다."),label("Open|열기"),Act::Wing("files",0));
+        }
+        l.button(label("Default apps|기본 앱"),"",label("Windows settings|Windows 설정"),Act::Url("ms-settings:defaultapps".into()));
+    }
+    if group == 2 {
+        if d.original[18] { l.button(label("Save recording|녹화 저장"),"",label("Stop|녹화 중지"),Act::Wing("stop",0)); }
+        if d.original[20] { l.button("Argus",label("Processes and resources|실행 중인 앱과 자원 사용량"),label("Open|열기"),Act::Wing("monitor",0)); }
+    }
+    if group == 3 {
+        l.section(label("Recovery|복구"));
+        l.button(label("Return to the previous desktop|이전 데스크톱으로 복원"),label("Stop Wing and restore the previous taskbar.|Wing을 중지하고 이전 작업표시줄을 되살립니다."),label("Restore|복원"),Act::Wing("off",0));
+        l.button(label("Emergency recovery|긴급 복구"),label("Show Windows taskbar and recover hidden windows.|Windows 작업표시줄과 숨겨진 창을 복원합니다."),label("Recover|복구"),Act::Wing("rescue",0));
+        l.button(label("Remove Achmage Wing|Achmage Wing 제거"),label("Close files and finish recording first.|먼저 문서를 저장하고 녹화를 마치세요."),label("Installed apps|설치된 앱"),Act::Url("ms-settings:appsfeatures".into()));
+        l.note(label("If the taskbar is unavailable, run aw settings or aw rescue.|작업표시줄이 보이지 않으면 aw settings 또는 aw rescue를 실행하세요."));
+    }
+}

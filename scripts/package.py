@@ -1,0 +1,206 @@
+"""Assemble a local Windows x64 build. This script cannot install, publish or create tags."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import urllib.request
+import uuid
+import zipfile
+
+from source import ROOT, LOCK, CACHE, checkout
+
+OUT = ROOT / "out"
+PAYLOAD = OUT / "payload"
+VERSION = LOCK["version"]
+EXE = f"Achmage-Wing-Setup-{VERSION}-x64.exe"
+BINARIES = {
+    "LeopardWM": {"leopardwm": "wm/leopardwm", "leopardwm-watchdog": "wm/leopardwm-watchdog",
+                  "lwm": "wm/lwm", "leopardwm-cli": "wm/leopardwm-cli"},
+    "smooth": {"smooth": "bar/smooth"},
+    "WinRust": {"wintools": "apps/wintools", "photoview": "apps/photoview", "topbar": "capture/wing-capture"},
+    "rustyfiles": {"rustyfiles": "files/rustyfiles"},
+}
+CRATES = {
+    "LeopardWM": ["-p", "leopardwm-daemon", "-p", "leopardwm-cli", "-p", "leopardwm-watchdog"],
+    "smooth": ["-p", "smooth-shell"],
+    "WinRust": ["-p", "wintools", "-p", "photoview", "-p", "topbar"],
+    "rustyfiles": ["-p", "rf-app", "--bin", "rustyfiles"],
+}
+def digest(file):
+    with open(file, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+def download(name):
+    item = LOCK["downloads"][name]
+    directory = ROOT / ".cache"
+    directory.mkdir(exist_ok=True)
+    path = directory / item["url"].split("/")[-1]
+    if not path.is_file():
+        tmp = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
+        with urllib.request.urlopen(item["url"], timeout=180) as r, tmp.open("xb") as f:
+            if not r.url.startswith("https://"):
+                raise ValueError("Untrusted download transport")
+            shutil.copyfileobj(r, f)
+        if digest(tmp) != item["sha256"]:
+            raise ValueError("SHA-256 mismatch for " + name)
+        tmp.replace(path)
+    if digest(path) != item["sha256"]:
+        raise ValueError("Invalid cached artifact for " + name)
+    print(name, item["sha256"], flush=True)
+    return path
+
+def safe_relative(path):
+    s = path.as_posix()
+    if (not s or path.is_absolute() or any(t in s for t in ('"', '$', ':', '*', '?', '\n', '\r'))
+            or any(p in ('', '..', '.') or p.endswith((' ', '.')) for p in s.split('/'))):
+        raise ValueError("Unsafe package member " + repr(s))
+    return s.replace("/", "\\")
+
+def unpack(archive, dest):
+    with zipfile.ZipFile(archive) as z:
+        seen = set()
+        for entry in z.infolist():
+            rel = Path(entry.filename.replace("\\", "/"))
+            key = safe_relative(rel).casefold()
+            if key in seen or (entry.external_attr >> 16) & 0o170000 == 0o120000:
+                raise ValueError("Non-unique or symlinked archive member")
+            seen.add(key)
+            path = dest / rel
+            if entry.is_dir():
+                path.mkdir(parents=True, exist_ok=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(entry) as source, path.open("xb") as f:
+                    shutil.copyfileobj(source, f)
+
+def manifest(payload, output):
+    files, dirs = [], []
+    seen = set()
+    for p in sorted(payload.rglob("*")):
+        if (p.is_symlink() or getattr(p.stat(), "st_file_attributes", 0) & 0x400
+                or not p.resolve().is_relative_to(payload.resolve())):
+            raise ValueError("Links are not allowed")
+        name = safe_relative(p.relative_to(payload))
+        if name.casefold() in seen:
+            raise ValueError("Duplicate install path")
+        seen.add(name.casefold())
+        (dirs if p.is_dir() else files).append(name)
+    if not files:
+        raise ValueError("Empty installation")
+    commands = [f'Delete "$INSTDIR\\{name}"' for name in files]
+    commands += [f'RMDir "$INSTDIR\\{name}"' for name in reversed(dirs)]
+    output.write_text("\n".join(commands)+"\n", encoding="utf-8-sig")
+    return len(files)
+
+def compile_setup(root):
+    compiler = os.environ.get("MAKENSIS") or shutil.which("makensis")
+    if not compiler:
+        raise RuntimeError("Set MAKENSIS to the NSIS 3 Unicode compiler")
+    nsi = root / "installer" / "Wing.nsi"
+    count = manifest(root / "out/payload", root / "out/remove.nsh")
+    subprocess.run([compiler, "/V2", "/INPUTCHARSET", "UTF8", "/DVERSION="+VERSION,
+                    str(nsi)], check=True, cwd=nsi.parent)
+    setup = root / "out" / EXE
+    if not setup.is_file() or setup.stat().st_size == 0:
+        raise RuntimeError("Installer missing")
+    print("Manifest entries", count, "installer bytes", setup.stat().st_size)
+    return setup
+
+def fixture():
+    # Compile only. A fixture never has an installable product payload or a release path.
+    root = OUT / ("nsis-syntax-" + uuid.uuid4().hex)
+    (root / "installer").mkdir(parents=True)
+    shutil.copyfile(ROOT / "installer/Wing.nsi", root / "installer/Wing.nsi")
+    shutil.copyfile(ROOT / "LICENSE", root / "LICENSE")
+    sample = root / "out/payload/test/하위 경로"
+    sample.mkdir(parents=True)
+    (sample / "sample.txt").write_text("Compile test", encoding="utf8")
+    compile_setup(root)
+
+def build():
+    paths = {name: checkout(name) for name in LOCK["sources"]}
+    artifacts = {name: download(name) for name in LOCK["downloads"]}
+    if PAYLOAD.exists():
+        raise RuntimeError("Use a fresh out/payload folder. Existing files are never purged.")
+    target = ROOT / "target" / "wing-package"
+    env = {**os.environ, "RUSTUP_TOOLCHAIN": LOCK["rust"] + "-x86_64-pc-windows-msvc",
+           "CARGO_NET_GIT_FETCH_WITH_CLI": "true", "CARGO_TARGET_DIR": str(target)}
+    def cargo(repo, *args):
+        subprocess.run(["cargo", *args], cwd=repo, env=env, check=True)
+    cargo(ROOT, "test", "--locked")
+    cargo(ROOT, "build", "--release", "--locked")
+    for name, args in CRATES.items():
+        if name == "rustyfiles":
+            cargo(paths[name], "test", "--locked", "-p", "rf-win", "--lib", "wing_korean_name_index_and_changes")
+        cargo(paths[name], "build", "--release", "--locked", *args)
+    assemble(target/"release", target/"release", artifacts)
+
+def copy(src, rel):
+    dest = PAYLOAD / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists() or not src.is_file():
+        raise RuntimeError("Missing or duplicate payload "+str(src))
+    shutil.copyfile(src, dest)
+
+def assemble(launcher, components, artifacts):
+    PAYLOAD.mkdir(parents=True, exist_ok=False)
+    copy(launcher/"aw.exe", "aw.exe")
+    for project, binaries in BINARIES.items():
+        directory = components.parent/"x86_64-pc-windows-msvc"/components.name if project == "LeopardWM" else components
+        for src, dst in binaries.items():
+            copy(directory/(src+".exe"), dst+".exe")
+    copy(artifacts["Argus"], "apps/Argus.exe")
+    unpack(artifacts["PowerShell"], PAYLOAD/"runtime")
+    if not (PAYLOAD/"runtime/pwsh.exe").is_file():
+        raise RuntimeError("PowerShell runtime missing")
+    copy(ROOT/"integrations/Objects.cs", "Objects.cs")
+    copy(ROOT/"installer/features.json", "features.json")
+    for file in (ROOT/"installer").glob("*.ps1"):
+        copy(file, file.name)
+    for category in ("profiles", "licenses"):
+        for file in (ROOT/category).iterdir():
+            copy(file, file.relative_to(ROOT))
+    for file in ("wing.lock.json", "LICENSE", "THIRD-PARTY-NOTICES.md"):
+        copy(ROOT/file, file)
+    copy(CACHE/"rustyfiles/THIRD-PARTY-NOTICES.md", "licenses/rustyfiles-dependencies.md")
+    (PAYLOAD/"inventory.json").write_text(json.dumps({
+        p.relative_to(PAYLOAD).as_posix():digest(p)
+        for p in sorted(PAYLOAD.rglob("*")) if p.is_file()
+    }, indent=2), encoding="utf8")
+    installer = compile_setup(ROOT)
+    (OUT/"SHA256SUMS").write_text(f"{digest(installer)}  {installer.name}\n", encoding="ascii")
+
+def archive_sources():
+    # Patch files, build scripts and license texts travel with exact pristine component sources.
+    if subprocess.check_output(["git","status","--porcelain"], cwd=ROOT):
+        raise RuntimeError("Source export requires a clean checkout")
+    dest = OUT / "source"
+    dest.mkdir(parents=True, exist_ok=False)
+    for name, item in LOCK["sources"].items():
+        path = checkout(name)
+        subprocess.run(["git","archive","--format=zip","--prefix="+name+"/",
+                        "-o",str(dest/(name+".zip")),item["commit"]],cwd=path,check=True)
+    subprocess.run(["git","archive","--format=zip","--prefix=Achmage-Wing/",
+                    "-o",str(dest/"Achmage-Wing.zip"),"HEAD"],cwd=ROOT,check=True)
+    (dest/"SHA256SUMS").write_text("".join(
+        f"{digest(p)}  {p.name}\n" for p in sorted(dest.glob("*.zip"))),encoding="ascii")
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["build","downloads","check-installer","source"])
+    cmd = parser.parse_args().action
+    if cmd == "downloads":
+        for key in LOCK["downloads"]:
+            download(key)
+    elif cmd == "check-installer":
+        fixture()
+    elif cmd == "source":
+        archive_sources()
+    elif sys.platform == "win32":
+        build()
+    else:
+        raise SystemExit("Windows x64 is required")

@@ -1,0 +1,38 @@
+diff --git a/crates/daemon/src/config.rs b/crates/daemon/src/config.rs
+--- a/crates/daemon/src/config.rs
++++ b/crates/daemon/src/config.rs
+@@ -2365,7 +2365,10 @@
+             }
+         });
+ 
+-        Self::merge_default_hotkeys(&mut config.hotkeys);
++        // Only user-selected shortcuts may be active inside Wing.
++        if std::env::var_os("WING_PROFILE").is_none() {
++            Self::merge_default_hotkeys(&mut config.hotkeys);
++        }
+ 
+         Ok(config)
+     }
+@@ -2941,6 +2944,10 @@
+ /// Only the optional portable build ships this file. Keep its settings and
+ /// saved layout apart from the user's installed LeopardWM configuration.
+ pub(crate) fn stacked_profile_path() -> Option<PathBuf> {
++    if let Some(p) = std::env::var_os("WING_PROFILE") {
++        let profile = PathBuf::from(p);
++        return profile.is_file().then_some(profile);
++    }
+     let path = std::env::current_exe()
+         .ok()?
+         .parent()?
+diff --git a/crates/daemon/src/state.rs b/crates/daemon/src/state.rs
+--- a/crates/daemon/src/state.rs
++++ b/crates/daemon/src/state.rs
+@@ -1175,7 +1175,7 @@
+             focused_monitor,
+             platform_config: PlatformConfig::default(),
+             config,
+-            stacked_lab: config::stacked_profile_path().is_some(),
++            stacked_lab: config::stacked_profile_path().is_some() && std::env::var("WING_LAYOUT").map_or(true, |m| m == "stacked"),
+             vertical_slide: false,
+             last_swap_scroll: None,
+             compiled_rules,

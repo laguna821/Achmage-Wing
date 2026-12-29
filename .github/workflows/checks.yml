@@ -1,0 +1,23 @@
+name: Wing checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Launcher and search expressions
+        run: cargo +stable test --locked --offline
+      - name: Isolated restore tests
+        shell: pwsh
+        run: pwsh -NoProfile -File tests/rollback.ps1
+      - name: Check package and release rules
+        run: python -B -m unittest discover -s tests

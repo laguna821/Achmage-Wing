@@ -1,0 +1,571 @@
+diff --git a/crates/shell/src/acts.rs b/crates/shell/src/acts.rs
+index c413777..90d8780 100644
+--- a/crates/shell/src/acts.rs
++++ b/crates/shell/src/acts.rs
+@@ -348,6 +348,12 @@ impl App {
+                 self.st.screen_day = d.clamp(-59, 0);
+                 self.dirty |= topic::VIEW | topic::SCREEN;
+             }
++            Act::Url(u) if (u == "ms-screenclip:" && crate::wing_options::installed("shot"))
++                || (u == "taskmgr.exe" && crate::wing_options::installed("argus")) => {
++                self.close(false);
++                let cmd = if u == "taskmgr.exe" { "monitor" } else { "shot" };
++                if let Err(e) = crate::wing_options::act(cmd, 0) { self.say("Achmage Wing", &e.to_string()); }
++            }
+             Act::Url(u) => {
+                 self.expect();
+                 self.close(false);
+@@ -376,6 +382,13 @@ impl App {
+                 self.set_field(None);
+                 self.set(|c| c.weather.town = Some(t));
+             }
++            Act::Wing(command, index) => {
++                if !matches!(command, "undo" | "toggle") { self.close(false); }
++                if let Err(e) = crate::wing_options::act(command, index) {
++                    self.say("Achmage Wing", &e.to_string());
++                }
++                self.dirty |= topic::VIEW;
++            }
+             Act::Set(f) => self.set(|c| f(c)),
+             Act::Autostart(on) => {
+                 if let Err(e) = crate::install::set_autostart(on) {
+diff --git a/crates/shell/src/app.rs b/crates/shell/src/app.rs
+index 208c439..c1ec7c5 100644
+--- a/crates/shell/src/app.rs
++++ b/crates/shell/src/app.rs
+@@ -247,7 +247,16 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
+ impl App {
+     pub fn new(run: Run) -> Result<App> {
+         let _ = std::fs::create_dir_all(util::data_dir());
+-        let cfg = Config::load(&file("config.toml"));
++        let mut cfg = Config::load(&file("config.toml"));
++        if std::env::var_os("WING_DATA").is_some() {
++            cfg.general.updates = false;
++            cfg.general.win_key = std::env::var("WING_START").as_deref() == Ok("1");
++            cfg.general.alt_tab = std::env::var("WING_SWITCH").as_deref() == Ok("1");
++            cfg.general.media_keys = false;
++            cfg.general.clips_key = false;
++            cfg.general.welcomed = true;
++            cfg.general.replace_taskbar = true;
++        }
+         let look = util::system_look();
+         win::register()?;
+         let host = win::host()?;
+@@ -345,6 +354,8 @@ impl App {
+         a.take_over();
+         // Everything else arrives while the bar is already there.
+         wins::watch(a.link.post(Msg::Windows));
++        let wing_link = a.link.clone();
++        crate::wing::subscribe(move || wing_link.send(Msg::Windows(wins::Change::List)));
+         os::privacy::watch(a.link.post(Msg::InUse));
+         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
+         a.refresh_apps();
+@@ -811,7 +822,7 @@ impl App {
+                 self.save();
+             }
+             Ev::Call(Call::Quit) => self.quit(),
+-            Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
++            Ev::Call(Call::Show) => self.open(What::Settings(Page::entry()), None, None),
+             Ev::Drop(h, files, text) => self.dropped(h, files, text),
+             Ev::Drag(h, at) => self.dragged(h, at),
+             Ev::Ask(h, n, a) => self.asked(h, n, a),
+@@ -1390,7 +1401,8 @@ impl App {
+ 
+     /// Read the list of windows and match them with apps.
+     pub fn windows(&mut self) {
+-        let list = self.lister.list();
++        let mut list = self.lister.list();
++        crate::wing::with_hidden(|hidden| list.retain(|w| !hidden.contains(&(w.hwnd as u64))));
+         let st = &mut self.st;
+         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+         let mut owner = HashMap::new();
+diff --git a/crates/shell/src/input.rs b/crates/shell/src/input.rs
+index 669cb05..002bde0 100644
+--- a/crates/shell/src/input.rs
++++ b/crates/shell/src/input.rs
+@@ -1100,6 +1100,16 @@ impl App {
+     }
+     /// What Windows does with Win and a letter. Only asked for when Windows did not get to see the keys.
+     fn native(&mut self, k: VIRTUAL_KEY, shift: bool) {
++        let which = match k {
++            VK_E if !shift && crate::wing_options::installed("key_files") => Some("files"),
++            VK_S if shift && crate::wing_options::installed("key_shot") => Some("shot"),
++            _ => None,
++        };
++        if let Some(op) = which {
++            self.close(false);
++            if let Err(e) = crate::wing_options::act(op, 0) { self.say("Achmage Wing", &e.to_string()); }
++            return;
++        }
+         let program = match k {
+             VK_L => return util::session::lock(),
+             VK_UP | VK_DOWN => return wins::resize(wins::foreground(), k == VK_UP),
+diff --git a/crates/shell/src/main.rs b/crates/shell/src/main.rs
+index 17e1f94..b15d6cc 100644
+--- a/crates/shell/src/main.rs
++++ b/crates/shell/src/main.rs
+@@ -1,5 +1,7 @@
+ #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+ mod acts;
++mod wing;
++mod wing_options;
+ mod app;
+ mod clips;
+ mod drop;
+diff --git a/crates/shell/src/search.rs b/crates/shell/src/search.rs
+index 759ab9d..9f7d72f 100644
+--- a/crates/shell/src/search.rs
++++ b/crates/shell/src/search.rs
+@@ -120,7 +120,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
+         }
+     }
+     let commands: [(&'static str, char, Act); 13] = [
+-        ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
++        ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::entry()))),
+         ("Lock", g::LOCK, Act::Session(Session::Lock)),
+         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
+         ("Restart", g::RESTART, Act::Session(Session::Restart)),
+diff --git a/crates/shell/src/state.rs b/crates/shell/src/state.rs
+index 4514b94..fe4a4d6 100644
+--- a/crates/shell/src/state.rs
++++ b/crates/shell/src/state.rs
+@@ -75,6 +75,10 @@ pub enum Menu {
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum Page {
++    WingDesktop,
++    WingFiles,
++    WingCapture,
++    WingRecovery,
+     General,
+     Look,
+     Bar,
+@@ -88,7 +92,10 @@ pub enum Page {
+     About,
+ }
+ impl Page {
+-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
++    pub fn entry() -> Self {
++        if crate::wing_options::available() { Page::WingDesktop } else { Page::General }
++    }
++    pub const ALL: [Page; 15] = [Page::WingDesktop, Page::WingFiles, Page::WingCapture, Page::WingRecovery, Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+ }
+ 
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+@@ -151,6 +158,7 @@ pub enum Claude {
+ /// What happens when something is clicked.
+ #[derive(Clone)]
+ pub enum Act {
++    Wing(&'static str, usize),
+     None,
+     Open(What),
+     Toggle(What),
+diff --git a/crates/shell/src/views/home.rs b/crates/shell/src/views/home.rs
+index a5a2f0a..62f1883 100644
+--- a/crates/shell/src/views/home.rs
++++ b/crates/shell/src/views/home.rs
+@@ -63,7 +63,7 @@ pub fn draw(ui: &mut Ui) {
+     let mut head = a.cut_top(50.0);
+     a.cut_top(12.0);
+     let set = head.cut_right(36.0);
+-    ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
++    ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::entry())));
+     if let Some(r) = st.update.newer() {
+         let b = head.cut_right(36.0).center(30.0, 30.0);
+         ui.p.fill(b, 15.0, c.accent.alpha(0.18));
+diff --git a/crates/shell/src/views/menu.rs b/crates/shell/src/views/menu.rs
+index e011462..c6a0285 100644
+--- a/crates/shell/src/views/menu.rs
++++ b/crates/shell/src/views/menu.rs
+@@ -91,8 +91,20 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
+             if st.update.newer().is_some() {
+                 v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
+             }
++            if crate::wing_options::available() {
++                use crate::wing_options::{label, installed};
++                v.push(i(g::SETTINGS, label("Wing settings|Wing 통합 설정"), Act::Open(What::Settings(Page::entry()))));
++                if installed("files") { v.push(i(g::FOLDER, "RustyFiles", Act::Wing("files", 0))); }
++                if installed("shot") { v.push(i(g::CAMERA, label("Capture|화면 캡처"), Act::Wing("shot", 0))); }
++                if installed("record") { v.push(i(g::SCREEN, label("Record|화면 녹화"), Act::Wing("record", 0))); }
++                if installed("argus") { v.push(i(g::SPEED, "Argus", Act::Wing("monitor", 0))); }
++                v.push(None);
++                v.push(i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))));
++                v.push(i(g::SHIELD, label("Startup and recovery|시작과 복구"), Act::Open(What::Settings(Page::WingRecovery))));
++                return v;
++            }
+             v.extend([
+-                i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
++                i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::entry()))),
+                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+                 None,
+                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
+diff --git a/crates/shell/src/views/quick.rs b/crates/shell/src/views/quick.rs
+index d623e12..73781e3 100644
+--- a/crates/shell/src/views/quick.rs
++++ b/crates/shell/src/views/quick.rs
+@@ -228,7 +228,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
+     }
+     let mut foot = a.cut_top(36.0);
+     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
+-    ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
++    ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::entry())));
+     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
+     if let Some(b) = &st.battery {
+         ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, c.text);
+diff --git a/crates/shell/src/views/settings.rs b/crates/shell/src/views/settings.rs
+index c857878..97a1e5a 100644
+--- a/crates/shell/src/views/settings.rs
++++ b/crates/shell/src/views/settings.rs
+@@ -17,8 +17,14 @@ const NAV: f32 = 216.0;
+ const ROW_PAD: f32 = 16.0;
+ const ROW_RADIUS: f32 = 14.0;
+ 
++include!("wing_pages.rs");
++
+ fn page(p: Page) -> (char, &'static str) {
+     match p {
++        Page::WingDesktop => (g::WINDOW, crate::wing_options::label("Desktop|데스크톱")),
++        Page::WingFiles => (g::FOLDER, crate::wing_options::label("Files and apps|파일과 앱")),
++        Page::WingCapture => (g::CAMERA, crate::wing_options::label("Capture and resources|캡처와 자원")),
++        Page::WingRecovery => (g::SHIELD, crate::wing_options::label("Startup and recovery|시작과 복구")),
+         Page::General => (g::SETTINGS, tr("General")),
+         Page::Look => (g::BRUSH, tr("Appearance")),
+         Page::Bar => (g::APPS, tr("Bar")),
+@@ -41,10 +47,13 @@ pub fn draw(ui: &mut Ui, p: Page) {
+     top.cut_left(8.0);
+     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
+     top.cut_left(10.0);
+-    ui.text(smooth_core::APP, top, 15.0, 600, c.text);
++    let wing = crate::wing_options::available();
++    ui.text(if wing { "Achmage Wing" } else { smooth_core::APP }, top, 15.0, 600, c.text);
+     nav.cut_top(6.0);
++    let height = if wing { (nav.h / 15.0).min(36.0) } else { 40.0 };
+     for x in Page::ALL {
+-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
++        if !wing && matches!(x, Page::WingDesktop | Page::WingFiles | Page::WingCapture | Page::WingRecovery) { continue; }
++        let r = nav.cut_top(height).inset(0.0, 1.5);
+         let on = x == p;
+         let (gl, name) = page(x);
+         if on {
+@@ -199,6 +208,10 @@ fn rows(l: &mut List, p: Page) {
+     let st = l.ui.st;
+     let cfg = &st.cfg;
+     match p {
++        Page::WingDesktop => wing_rows(l, 0),
++        Page::WingFiles => wing_rows(l, 1),
++        Page::WingCapture => wing_rows(l, 2),
++        Page::WingRecovery => wing_rows(l, 3),
+         Page::General => {
+             l.section(tr("Basics"));
+             let all = smooth_core::i18n::locales();
+@@ -210,8 +223,12 @@ fn rows(l: &mut List, p: Page) {
+             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
+             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
+             l.section("Windows");
++            if crate::wing_options::available() {
++                l.button("Achmage Wing", "", crate::wing_options::label("Startup and recovery|시작과 복구"), Act::Open(What::Settings(Page::WingRecovery)));
++            } else {
+             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
+             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
++            }
+             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+         }
+         Page::Look => {
+@@ -335,6 +352,11 @@ fn rows(l: &mut List, p: Page) {
+             l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
+         }
+         Page::Keys => {
++            if crate::wing_options::available() {
++                l.button("Achmage Wing", "Windows / Alt+Tab", crate::wing_options::label("Desktop|데스크톱"), Act::Open(What::Settings(Page::WingDesktop)));
++                l.button("RustyFiles", "Win + E", crate::wing_options::label("Files and apps|파일과 앱"), Act::Open(What::Settings(Page::WingFiles)));
++                l.button("Wing Capture / Argus", "Win + Shift + S / R, Ctrl + Shift + Esc", crate::wing_options::label("Shortcuts|단축키"), Act::Open(What::Settings(Page::WingCapture)));
++            } else {
+             l.section(tr("Taken over from Windows"));
+             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
+             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
+@@ -345,6 +367,7 @@ fn rows(l: &mut List, p: Page) {
+                 cfg.general.clips_key,
+                 |c| c.general.clips_key ^= true,
+             );
++            }
+             l.section(tr("All shortcuts"));
+             for (k, t) in [
+                 ("Win", tr("Start and search")),
+@@ -466,6 +489,12 @@ fn rows(l: &mut List, p: Page) {
+             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
+         }
++        Page::About if crate::wing_options::available() => {
++            l.section("Achmage Wing");
++            l.note(crate::wing_options::label("Smooth is updated with Wing. Your settings stay in this user account.|Smooth는 Wing과 함께 업데이트됩니다. 설정은 현재 사용자 계정에 보관됩니다."));
++            l.button("Smooth", &Version::own().to_string(), crate::wing_options::label("Recovery|복구"), Act::Open(What::Settings(Page::WingRecovery)));
++            l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
++        }
+         Page::About => {
+             l.section(smooth_core::APP);
+             let u = &st.update;
+diff --git a/crates/shell/src/views/wing_pages.rs b/crates/shell/src/views/wing_pages.rs
+new file mode 100644
+index 0000000..fa192d4
+--- /dev/null
++++ b/crates/shell/src/views/wing_pages.rs
+@@ -0,0 +1,51 @@
++// In the Smooth settings view, reuse its native rows, keyboard focus and scroll container.
++fn wing_rows(l: &mut List, group: u64) {
++    use crate::wing_options::{catalog, draft, label};
++    let d = draft();
++    if d.changed() {
++        l.choose(label("Unsaved changes|변경 사항"), label("Applies to all four pages|네 메뉴의 변경 사항을 함께 적용합니다."), &[
++            (label("Discard|취소").into(), false, Act::Wing("undo", 0)),
++            (label("Apply|적용").into(), false, Act::Wing("apply", 0)),
++        ]);
++    } else {
++        l.note(label("Change any option, then apply once. The bar may restart.|항목을 바꾼 뒤 한 번에 적용하세요. 적용 중 작업표시줄이 다시 시작될 수 있습니다."));
++    }
++    for (i, f) in catalog().iter().enumerate() {
++        if f["group"].as_u64() != Some(group) { continue; }
++        let heading = match f["key"].as_str().unwrap() {
++            "bar" => "Smooth", "wm" => "LeopardWM", "files" => "RustyFiles",
++            "note" => "WinRust", "shot" => "Wing Capture", "argus" => "Argus",
++            "associations" => "Windows", "login" => "Achmage Wing", _ => "",
++        };
++        if !heading.is_empty() { l.section(heading); }
++        let title = label(f["label"].as_str().unwrap());
++        if d.enabled(i) {
++            l.switch(title, label(f["detail"].as_str().unwrap()), d.selected[i], Act::Wing("toggle", i));
++        } else {
++            let reason = if !d.stacked && f["stacked"] == true {
++                label("Requires vertically stacked monitors|상하 모니터에서 사용할 수 있습니다.").to_string()
++            } else {
++                let parent = label(catalog()[d.parent(i).unwrap()]["label"].as_str().unwrap());
++                format!("{}  ·  {}", parent, label("Enable first|먼저 켜세요"))
++            };
++            drop(l.row(title, &reason, 0.0));
++        }
++    }
++    if group == 1 {
++        if d.original[9] {
++            l.button("RustyFiles",label("Search from the folder or Home|현재 폴더 또는 홈에서 검색합니다."),label("Open|열기"),Act::Wing("files",0));
++        }
++        l.button(label("Default apps|기본 앱"),"",label("Windows settings|Windows 설정"),Act::Url("ms-settings:defaultapps".into()));
++    }
++    if group == 2 {
++        if d.original[18] { l.button(label("Save recording|녹화 저장"),"",label("Stop|녹화 중지"),Act::Wing("stop",0)); }
++        if d.original[20] { l.button("Argus",label("Processes and resources|실행 중인 앱과 자원 사용량"),label("Open|열기"),Act::Wing("monitor",0)); }
++    }
++    if group == 3 {
++        l.section(label("Recovery|복구"));
++        l.button(label("Return to the previous desktop|이전 데스크톱으로 복원"),label("Stop Wing and restore the previous taskbar.|Wing을 중지하고 이전 작업표시줄을 되살립니다."),label("Restore|복원"),Act::Wing("off",0));
++        l.button(label("Emergency recovery|긴급 복구"),label("Show Windows taskbar and recover hidden windows.|Windows 작업표시줄과 숨겨진 창을 복원합니다."),label("Recover|복구"),Act::Wing("rescue",0));
++        l.button(label("Remove Achmage Wing|Achmage Wing 제거"),label("Close files and finish recording first.|먼저 문서를 저장하고 녹화를 마치세요."),label("Installed apps|설치된 앱"),Act::Url("ms-settings:appsfeatures".into()));
++        l.note(label("If the taskbar is unavailable, run aw settings or aw rescue.|작업표시줄이 보이지 않으면 aw settings 또는 aw rescue를 실행하세요."));
++    }
++}
+diff --git a/crates/shell/src/wing-features.json b/crates/shell/src/wing-features.json
+new file mode 100644
+index 0000000..cc37821
+--- /dev/null
++++ b/crates/shell/src/wing-features.json
+@@ -0,0 +1,26 @@
++[
++  {"key":"bar","group":0,"label":"Smooth taskbar|Smooth 작업표시줄","detail":"Hide the Windows bar while Smooth is running.|사용 중에만 Windows 작업표시줄을 숨깁니다.","needs":"","stacked":false},
++  {"key":"menu","group":0,"label":"Start menu|시작 메뉴","detail":"Windows key|Windows 키","needs":"bar","stacked":false},
++  {"key":"switcher","group":0,"label":"Alt+Tab switcher|Alt+Tab 창 전환","detail":"|","needs":"bar","stacked":false},
++  {"key":"wm","group":0,"label":"LeopardWM window layout|LeopardWM 창 배치","detail":"Uses the current monitor layout.|모니터 위치에 맞춰 전환 방식을 고릅니다.","needs":"","stacked":false},
++  {"key":"horizontal","group":0,"label":"Horizontal navigation|좌우 순환","detail":"Win + ← / →|Win + ← / →","needs":"wm","stacked":false},
++  {"key":"vertical","group":0,"label":"Swap stacked workspaces|상하 화면 교환","detail":"Win + ↑ / ↓|Win + ↑ / ↓","needs":"wm","stacked":true},
++  {"key":"wheel","group":0,"label":"Swap with the mouse wheel|휠로 화면 교환","detail":"Win + wheel|Win + 휠","needs":"wm","stacked":true},
++  {"key":"overview","group":0,"label":"Overview and pause|전체 보기와 일시 정지","detail":"Ctrl + Alt + Space / P|Ctrl + Alt + Space / P","needs":"wm","stacked":false},
++  {"key":"key_rescue","group":0,"label":"Emergency shortcut|긴급 복구 단축키","detail":"Win + Ctrl + Esc|Win + Ctrl + Esc","needs":"wm","stacked":false},
++  {"key":"files","group":1,"label":"RustyFiles file manager|RustyFiles 탐색기","detail":"|","needs":"","stacked":false},
++  {"key":"key_files","group":1,"label":"Open file manager|탐색기 단축키","detail":"Win + E|Win + E","needs":"files","stacked":false},
++  {"key":"name_index","group":1,"label":"Built-in filename index|내장 파일명 색인","detail":"Search in RustyFiles. Try  report !draft ext:pdf|탐색기 안에서 검색합니다. 예시  회의 !초안 ext:pdf","needs":"files","stacked":false},
++  {"key":"note","group":1,"label":"WinRust Notepad|WinRust 메모장","detail":"|","needs":"","stacked":false},
++  {"key":"calc","group":1,"label":"Calculator|계산기","detail":"|","needs":"","stacked":false},
++  {"key":"photo","group":1,"label":"Photo viewer|사진 뷰어","detail":"|","needs":"","stacked":false},
++  {"key":"media","group":1,"label":"Media player|미디어 플레이어","detail":"|","needs":"","stacked":false},
++  {"key":"shot","group":2,"label":"Screenshot|화면 캡처","detail":"|","needs":"","stacked":false},
++  {"key":"key_shot","group":2,"label":"Capture shortcut|화면 캡처 단축키","detail":"Win + Shift + S|Win + Shift + S","needs":"shot","stacked":false},
++  {"key":"record","group":2,"label":"Screen recording|화면 녹화","detail":"Stop and save with aw rec stop.|녹화 중지와 저장은 aw rec stop","needs":"","stacked":false},
++  {"key":"key_record","group":2,"label":"Recording shortcut|녹화 단축키","detail":"Win + Shift + R|Win + Shift + R","needs":"record","stacked":false},
++  {"key":"argus","group":2,"label":"Argus monitor|Argus 자원 관리","detail":"Starts on demand.|필요할 때만 실행합니다.","needs":"","stacked":false},
++  {"key":"key_monitor","group":2,"label":"Monitor shortcut|자원 관리 단축키","detail":"Ctrl + Shift + Esc|Ctrl + Shift + Esc","needs":"argus","stacked":false},
++  {"key":"associations","group":1,"label":"Register as default app choices|기본 앱 후보에 등록","detail":"Choose file types in Windows Settings.|연결할 확장자는 Windows 설정에서 선택합니다.","needs":"","stacked":false},
++  {"key":"login","group":3,"label":"Start at sign-in|로그인 시 시작","detail":"|","needs":"","stacked":false}
++]
+diff --git a/crates/shell/src/wing.rs b/crates/shell/src/wing.rs
+new file mode 100644
+index 0000000..a14168a
+--- /dev/null
++++ b/crates/shell/src/wing.rs
+@@ -0,0 +1,69 @@
++//! Smooth owns the bar. A complete LeopardWM snapshot replaces the previous view atomically.
++use serde_json::Value;
++use std::{collections::{HashMap,HashSet}, fs::OpenOptions, io::{BufRead,BufReader,Read,Write}, os::windows::fs::OpenOptionsExt, sync::RwLock, time::Duration};
++
++static HIDDEN:RwLock<Option<HashSet<u64>>> = RwLock::new(None);
++pub fn with_hidden(f:impl FnOnce(&HashSet<u64>)){
++    if let Ok(g)=HIDDEN.read(){if let Some(h)=g.as_ref(){f(h)}}
++}
++fn update(set:Option<HashSet<u64>>,wake:&impl Fn()){
++    if let Ok(mut g)=HIDDEN.write(){
++        if *g!=set{*g=set;drop(g);wake();}
++    }
++}
++pub fn subscribe(wake:impl Fn()+Send+'static) {
++    let Ok(scope)=std::env::var("LEOPARDWM_PIPE_SCOPE") else{return};
++    if !matches!(std::env::var("WING_WM").as_deref(),Ok("1")) || scope.is_empty() || !scope.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'){return}
++    let name=format!(r"\\.\pipe\leopardwm_{}",scope.to_ascii_lowercase());
++    std::thread::spawn(move||loop{
++        let _=follow(&name,&wake);
++        update(None,&wake);
++        std::thread::sleep(Duration::from_secs(2));
++    });
++}
++fn follow(name:&str,wake:&impl Fn())->Option<()>{
++    // Identification only. The server does not need impersonation rights.
++    let mut pipe=OpenOptions::new().read(true).write(true).security_qos_flags(0x10000).open(name).ok()?;
++    pipe.write_all(b"{\"type\":\"subscribe\",\"events\":[\"workspace_state\",\"focused_window\"]}\n").ok()?;
++    let mut input=BufReader::new(pipe);
++    let mut pending=None;
++    let mut active=HashMap::<String,u64>::new();
++    let mut windows=Vec::new();
++    let mut last=None;
++    let mut line=String::new();
++    loop{
++        line.clear();
++        if input.by_ref().take(1_048_577).read_line(&mut line).ok()?==0||line.len()>1_048_576||!line.ends_with('\n'){return None}
++        let obj:Value=serde_json::from_str(&line).ok()?;
++        if obj["status"]=="subscribed"{continue}
++        match obj["type"].as_str()? {
++            "workspace_snapshot_begin"=>{
++                let rev=obj["revision"].as_u64()?;
++                if last.is_some_and(|v|v>=rev){return None}
++                pending=Some(rev);active.clear();windows.clear();
++            }
++            "workspace_snapshot_chunk"=>{
++                if pending?!=obj["revision"].as_u64()?{return None}
++                for rec in obj["records"].as_array()?{
++                    let mon=rec["monitor_device_name"].as_str()?.to_owned();
++                    match rec["kind"].as_str()?{
++                        "monitor"=>{active.insert(mon,rec["active_workspace_index"].as_u64()?);}
++                        "window" if !rec["is_sticky"].as_bool()?=>{
++                            if windows.len()>=100_000{return None}
++                            windows.push((mon,rec["workspace_index"].as_u64()?,rec["hwnd"].as_u64()?));
++                        }
++                        _=>()
++                    }
++                }
++            }
++            "workspace_snapshot_end"=>{
++                if pending?!=obj["revision"].as_u64()?{return None}
++                let hidden=windows.iter().filter(|(mon,index,_)|active.get(mon).is_some_and(|v|v!=index)).map(|x|x.2).collect();
++                update(Some(hidden),wake);last=pending.take();
++            }
++            "focused_window_changed"=>wake(),
++            "workspace_snapshot_error"=>return None,
++            _=>()
++        }
++    }
++}
+diff --git a/crates/shell/src/wing_options.rs b/crates/shell/src/wing_options.rs
+new file mode 100644
+index 0000000..7d17a41
+--- /dev/null
++++ b/crates/shell/src/wing_options.rs
+@@ -0,0 +1,95 @@
++//! Native Smooth settings. Keep an edit in memory until the user applies or discards it.
++use serde_json::Value;
++use std::os::windows::process::CommandExt;
++use std::sync::{Mutex, OnceLock};
++
++pub fn available() -> bool {
++    static WING: OnceLock<bool> = OnceLock::new();
++    *WING.get_or_init(|| std::env::var_os("WING_DATA").is_some())
++}
++pub fn label(s: &str) -> &str {
++    let (en, ko) = s.split_once('|').unwrap_or((s, s));
++    if smooth_core::i18n::language_code() == "ko" { ko } else { en }
++}
++pub fn catalog() -> &'static [Value] {
++    static ITEMS: OnceLock<Vec<Value>> = OnceLock::new();
++    ITEMS.get_or_init(|| serde_json::from_str(include_str!("wing-features.json")).expect("Wing catalog"))
++}
++pub struct Draft {
++    pub original: Vec<bool>,
++    pub selected: Vec<bool>,
++    pub stacked: bool,
++}
++impl Draft {
++    pub fn changed(&self) -> bool { self.original != self.selected }
++    fn load() -> Self {
++        let raw = std::env::var_os("WING_DATA")
++            .and_then(|p| std::fs::read_to_string(std::path::PathBuf::from(p).join("wing.ini")).ok())
++            .unwrap_or_default();
++        let val = |k: &str| raw.lines().filter_map(|s| s.split_once('=')).find(|(key,_)| *key == k).map(|(_,v)| v);
++        let selected: Vec<bool> = catalog().iter().map(|f| val(f["key"].as_str().unwrap()) == Some("1")).collect();
++        Self { original: selected.clone(), selected, stacked: val("layout") == Some("stacked") }
++    }
++    pub fn parent(&self, i: usize) -> Option<usize> {
++        let name = catalog()[i]["needs"].as_str()?;
++        if name.is_empty() { return None; }
++        catalog().iter().position(|f| f["key"] == name)
++    }
++    pub fn enabled(&self, i: usize) -> bool {
++        (self.stacked || catalog()[i]["stacked"] != true) && self.parent(i).is_none_or(|j| self.selected[j])
++    }
++    fn pack(&self) -> String {
++        self.selected.iter().enumerate().map(|(i,x)| if *x && self.enabled(i) { '1' } else { '0' }).collect()
++    }
++}
++pub fn draft() -> std::sync::MutexGuard<'static, Draft> {
++    static STATE: OnceLock<Mutex<Draft>> = OnceLock::new();
++    STATE.get_or_init(|| Mutex::new(Draft::load())).lock().unwrap_or_else(|e| e.into_inner())
++}
++pub fn installed(key: &str) -> bool {
++    available() && catalog().iter().position(|x| x["key"] == key).is_some_and(|i| draft().original[i])
++}
++pub fn act(command: &str, index: usize) -> std::io::Result<()> {
++    use std::io::{Error,ErrorKind};
++    let invalid = || Error::new(ErrorKind::InvalidInput,"Invalid Wing command");
++    if !available() { return Err(invalid()); }
++    let mut state = draft();
++    match command {
++        "toggle" => {
++            if index < state.selected.len() && state.enabled(index) { state.selected[index] ^= true; }
++            return Ok(());
++        }
++        "undo" => { state.selected = state.original.clone(); return Ok(()); }
++        "apply" | "files" | "monitor" | "off" | "rescue" | "shot" | "record" | "stop" => {}
++        _ => return Err(invalid()),
++    }
++    let path = std::env::current_exe()?;
++    let root = path.parent().and_then(|x| x.parent()).ok_or_else(invalid)?;
++    let mut child = std::process::Command::new(root.join("aw.exe"));
++    child.creation_flags(0x08000000);
++    match command {
++        "apply" => { child.arg("__apply").arg(state.pack()); }
++        "record" => { child.args(["rec", "start"]); }
++        "stop" => { child.args(["rec", "stop"]); }
++        _ => { child.arg(command); }
++    }
++    child.spawn()?;
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn wing_catalog_and_dependencies() {
++        assert_eq!(catalog().len(), 24);
++        let mut d = Draft {selected:vec![true;24], original:vec![true;24], stacked:false};
++        assert!(!d.enabled(5) && !d.enabled(6));
++        d.selected[9] = false;
++        assert!(!d.enabled(10) && !d.enabled(11));
++        assert_eq!(&d.pack()[9..12], "000");
++        assert!(d.changed());
++        d.stacked = true;
++        assert!(d.enabled(5) && d.enabled(6));
++    }
++}

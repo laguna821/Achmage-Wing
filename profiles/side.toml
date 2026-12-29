@@ -1,0 +1,63 @@
+[layout]
+width_presets = [0.333, 0.5, 0.667, 1.0]
+default_width_preset = 2
+centering_mode = "center"
+center_past_edges = true
+gap = 10
+outer_gap_left = 10
+outer_gap_right = 10
+outer_gap_top = 10
+outer_gap_bottom = 10
+
+[behavior]
+focus_wrap = true
+new_window_monitor = "focused"
+focus_crosses_monitors = false
+focus_follows_mouse = false
+mouse_follows_focus = false
+track_focus_changes = true
+workspace_edge_wrap = "off"
+taskbar_buttons = "show_all"
+check_for_updates = false
+disable_snap_layouts = false
+
+[animation]
+scroll_duration_ms = 85
+workspace_switch_duration_ms = 170
+reduce_motion_on_battery = true
+
+[hotkeys]
+scroll_modifier = "Win"
+disabled = ["close_window"]
+"Win+Left" = "focus_left"
+"Win+Right" = "focus_right"
+"Ctrl+Alt+Left" = "focus_left"
+"Ctrl+Alt+Right" = "focus_right"
+"Win+Shift+Left" = "move_column_left"
+"Win+Shift+Right" = "move_column_right"
+"Ctrl+Alt+Space" = "toggle_overview"
+"Ctrl+Alt+P" = "toggle_pause"
+
+
+[gestures]
+enabled = false
+scroll_up = ""
+scroll_down = ""
+wheel_swipes = false
+raw_input = false
+swipe_up = ""
+swipe_down = ""
+swipe_left = ""
+swipe_right = ""
+
+[[window_rules]]
+match_executable = "Smooth.exe"
+action = "ignore"
+
+[[window_rules]]
+match_executable = "wing-capture.exe"
+action = "ignore"
+
+[[window_rules]]
+match_executable = "aw.exe"
+action = "ignore"

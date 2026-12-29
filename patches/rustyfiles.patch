@@ -1,0 +1,448 @@
+diff --git a/crates/rf-app/src/folder_view.rs b/crates/rf-app/src/folder_view.rs
+index 19c5240..9402694 100644
+--- a/crates/rf-app/src/folder_view.rs
++++ b/crates/rf-app/src/folder_view.rs
+@@ -4124,7 +4124,6 @@ impl FolderView {
+         // F5 measures folder sizes afresh (deep changes don't move a folder's own date)
+         if let Some(p) = self.location().path() {
+             rf_win::foldersize::shared_cache().invalidate(p);
+-            rf_win::everything::forget(p);
+         }
+         cx.emit(FolderEvent::Refreshed);
+         if matches!(self.location(), Location::Home) {
+@@ -10063,53 +10062,7 @@ impl FolderView {
+         if dirs.is_empty() {
+             return;
+         }
+-        // Settings › "Folder sizes from Everything": its index is asked first (one query per parent folder, a few milliseconds);
+-        // what it does not know is walked only with "Calculate folder sizes" on, or when asked for by hand (walked as that setting
+-        // says, network drives included or not)
+-        let (everything, walk_unknown) = (cx.global::<crate::settings::Settings>().folder_sizes_everything, self.folder_sizes_here(cx));
+-        if !everything {
+-            self.walk_sizes(dirs, cx);
+-            return;
+-        }
+-        let (walk, ask): (Vec<PathBuf>, Vec<PathBuf>) = dirs.into_iter().partition(|d| self.size_walk_only.contains(d));
+-        if !walk.is_empty() {
+-            self.walk_sizes(walk, cx);
+-        }
+-        if ask.is_empty() {
+-            return;
+-        }
+-        let task = cx.background_executor().spawn(async move {
+-            let sizes = rf_win::everything::folder_sizes(&ask);
+-            (ask, sizes)
+-        });
+-        cx.spawn(async move |this, cx| {
+-            let (ask, sizes) = task.await;
+-            let _ = this.update(cx, |v, cx| {
+-                let mut unknown = Vec::new();
+-                for d in ask {
+-                    // (a folder no longer waiting for its size, the listing having changed meanwhile, is left alone)
+-                    if !matches!(v.folder_sizes.get(&d), Some(DirSize::Partial(0))) {
+-                        continue;
+-                    }
+-                    match sizes.get(&d) {
+-                        Some(&bytes) => {
+-                            v.folder_sizes.insert(d, DirSize::Done(rf_win::foldersize::FolderSize { bytes, ..Default::default() }));
+-                        }
+-                        // (a folder the hover card asked for is walked too: its own switch, not "Calculate folder sizes")
+-                        None if walk_unknown || v.hover_walk.as_deref() == Some(d.as_path()) => unknown.push(d),
+-                        None => {
+-                            v.folder_sizes.insert(d, DirSize::Unknown);
+-                        }
+-                    }
+-                }
+-                if !unknown.is_empty() {
+-                    v.walk_sizes(unknown, cx);
+-                }
+-                v.resort_for_sizes(cx);
+-                cx.notify();
+-            });
+-        })
+-        .detach();
++        self.walk_sizes(dirs, cx);
+     }
+ 
+     /// Measures `dirs` by walking them on the disk (the shared workers), the running totals shown as they grow.
+@@ -18666,7 +18619,15 @@ fn search_under(
+     // folder to ask Windows' search about or to walk).
+     if root.as_os_str().is_empty() {
+         let mut paths = Vec::new();
+-        for (drive, state, _, _) in rf_win::indexer::status() {
++        let status = rf_win::indexer::status();
++        if !status.iter().any(|(_, state, _, _)| *state == rf_win::indexer::State::Ready) {
++            return Some(Err(if std::env::var("WING_NAME_INDEX").as_deref() == Ok("0") {
++                "File index off. Search inside a folder or enable indexing.".into()
++            } else {
++                "파일 색인 준비 중 · Index not ready. Search inside a folder or retry.".into()
++            }));
++        }
++        for (drive, state, _, _) in status {
+             if state == rf_win::indexer::State::Ready
+                 && let Some(found) = rf_win::indexer::search(&own, &drive, include_hidden, max_results.saturating_sub(paths.len()))
+             {
+@@ -18689,7 +18650,8 @@ fn search_under(
+     //    our index, only what it adds (matches inside files)
+     // (both asked of Windows' search service, which can hang where it is broken or switched off: issue 67, "it just
+     // says loading": each answer is waited for only so long, then the disk is walked as where nothing is indexed)
+-    let indexed = use_index && !glob && {
++    // Names use the in-process index or scoped walk. Only explicit content searches use Windows Search.
++    let indexed = use_index && query.trim_start().to_ascii_lowercase().starts_with("content:") && !glob && {
+         let r = root.to_path_buf();
+         within(Duration::from_secs(3), move || rf_win::wsearch::is_indexed(&r)).unwrap_or_else(|| {
+             log::warn!("search: Windows Search did not say in 3 s whether {} is indexed; walking instead", root.display());
+diff --git a/crates/rf-app/src/quick_jump.rs b/crates/rf-app/src/quick_jump.rs
+index 4a450ab..57a846a 100644
+--- a/crates/rf-app/src/quick_jump.rs
++++ b/crates/rf-app/src/quick_jump.rs
+@@ -257,6 +257,10 @@ pub(crate) fn merge_rows(
+     }
+ 
+     let mut seen = HashSet::new();
++    #[cfg(windows)]
++    if raw_query.contains(['|', '!', '"']) || raw_query.to_ascii_lowercase().contains("ext:") {
++        return (typed, indexed.iter().filter(|e| seen.insert(path_key(&e.path))).take(MAX_ROWS).cloned().collect());
++    }
+     let mut scored: Vec<(i32, Origin, usize, Entry)> = Vec::new();
+     for (idx, e) in locals.iter().chain(indexed.iter()).enumerate() {
+         if mode.folders_only() && !e.is_dir {
+@@ -277,7 +281,7 @@ pub(crate) fn merge_rows(
+     (typed, scored.into_iter().map(|(_, _, _, e)| e).collect())
+ }
+ 
+-/// Queries rustyfiles' whole-disk name index (falling back to Everything when running and no built-in root is ready).
++/// Queries rustyfiles' whole-disk name index.
+ /// Blocking: must run off the UI thread.
+ fn search_disk(query: &str, mode: JumpMode, index_on: bool, include_hidden: bool) -> (Vec<Entry>, IndexHint) {
+     let trimmed = query.trim();
+@@ -285,6 +289,21 @@ fn search_disk(query: &str, mode: JumpMode, index_on: bool, include_hidden: bool
+         return (Vec::new(), IndexHint::Ready);
+     }
+     let dirs_only = mode.folders_only();
++    #[cfg(windows)]
++    if trimmed.contains(['|', '!', '"']) || trimmed.to_ascii_lowercase().contains("ext:") {
++        let mut hits = Vec::new();
++        let mut building = false;
++        let status = rf_win::indexer::status();
++        if status.is_empty() { building = index_on; }
++        for (root, state, _, _) in status {
++            if state == rf_win::indexer::State::Building { building = true; }
++            if state != rf_win::indexer::State::Ready { continue; }
++            if let Some(rows) = rf_win::indexer::search_ranked_entries(trimmed, &root, include_hidden, dirs_only, 150, &|_| Some(500)) {
++                hits.extend(rows.into_iter().map(|(_, p, d)| Entry::from_disk(p, d)));
++            }
++        }
++        return (hits, if building { IndexHint::Building } else if index_on { IndexHint::Ready } else { IndexHint::Off });
++    }
+     let folded = crate::quick_search::fold(trimmed);
+     let words: Vec<String> = folded.split_whitespace().map(str::to_string).collect();
+     if words.is_empty() {
+@@ -331,13 +350,6 @@ fn search_disk(query: &str, mode: JumpMode, index_on: bool, include_hidden: bool
+         return (entries, IndexHint::Ready);
+     }
+ 
+-    // Fallback: if rustyfiles' index is off or still building, Everything answers in milliseconds when running.
+-    if rf_win::everything::available() {
+-        let ev_hits = rf_win::everything::search(trimmed, dirs_only, 150);
+-        let out = ev_hits.into_iter().map(|(p, is_dir)| Entry::from_disk(p, is_dir)).collect();
+-        return (out, IndexHint::Ready);
+-    }
+-
+     let hint = if building { IndexHint::Building } else if !index_on { IndexHint::Off } else { IndexHint::Ready };
+     (entries, hint)
+ }
+@@ -350,7 +362,7 @@ pub struct QuickJump {
+     include_hidden: bool,
+     /// Open rustyfiles windows, open Explorer windows (loaded async), bookmarks, recent folders.
+     locals: Vec<Entry>,
+-    /// Whole-disk index / Everything hits for the current query.
++    /// Whole-disk index hits for the current query.
+     indexed: Vec<Entry>,
+     typed_path: Option<String>,
+     rows: Vec<Entry>,
+diff --git a/crates/rf-app/src/quick_search.rs b/crates/rf-app/src/quick_search.rs
+index e68b36a..9f2b5e0 100644
+--- a/crates/rf-app/src/quick_search.rs
++++ b/crates/rf-app/src/quick_search.rs
+@@ -1297,6 +1297,26 @@ pub(crate) fn set_file_search_options(include_hidden: bool, result_limit: usize)
+ 
+ pub(crate) fn search_files(query: &str, index_on: bool) -> FilesFound {
+     let limit = FILE_RESULT_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
++    #[cfg(windows)]
++    if rf_win::wing_search::expression(query) || query.to_ascii_lowercase().starts_with("ext:") {
++        let status = rf_win::indexer::status();
++        let mut index_building = index_on && status.is_empty();
++        let mut items = Vec::new();
++        let mut seen = std::collections::HashSet::new();
++        for (root, state, _, _) in status {
++            if state == rf_win::indexer::State::Building { index_building = true; }
++            if state != rf_win::indexer::State::Ready || items.len() >= limit { continue; }
++            let hidden = INCLUDE_HIDDEN.load(std::sync::atomic::Ordering::Relaxed);
++            if let Some(rows) = rf_win::indexer::search_ranked_entries(query, &root, hidden, false, limit - items.len(), &|_| Some(500)) {
++                for (_, p, dir) in rows {
++                    if !seen.insert(p.clone()) { continue; }
++                    items.push(Item { score: 500, title: file_name(&p), detail: p.parent().map(|d| d.display().to_string()).unwrap_or_default(),
++                        section: Section::Files, target: Target::Path { path: p, dir } });
++                }
++            }
++        }
++        return FilesFound { items, index_building, index_off: !index_on };
++    }
+     let q = fold(query.trim());
+     let (used, lift) = lifts(query);
+     let mut index_building = false;
+diff --git a/crates/rf-app/src/settings.rs b/crates/rf-app/src/settings.rs
+index a8bf0dd..6d1cfa9 100644
+--- a/crates/rf-app/src/settings.rs
++++ b/crates/rf-app/src/settings.rs
+@@ -1417,7 +1417,7 @@ fn sync_name_index(on: bool, excluded: &[String], let_in: &[String], hard_drives
+         });
+         return;
+     }
+-    let delay = if was == 0 { 5 } else { 0 };
++    let delay = if was == 0 && std::env::var_os("WING_DATA").is_none() { 5 } else { 0 };
+     // what the user chose to leave out or in: the saved indexes made with other choices are made again (issue 1230)
+     let choices: Vec<String> = excluded.iter().chain(clouds).chain(let_in).cloned().collect();
+     let drives = drives.to_vec();
+diff --git a/crates/rf-app/src/settings_spec.rs b/crates/rf-app/src/settings_spec.rs
+index 090986f..584cba1 100644
+--- a/crates/rf-app/src/settings_spec.rs
++++ b/crates/rf-app/src/settings_spec.rs
+@@ -645,7 +645,6 @@ pub(crate) const PLACEMENT: &[Place] = {
+     p("folder_size_on_hover", Some(FilesSizes), Top),
+     p("folder_contents_on_hover", Some(FilesSizes), Top),
+     p("preview_folder_size_on_request", Some(FilesSizes), Top),
+-    p("folder_sizes_everything", Some(FilesSizes), Top),
+     p("duplicates_min_mb", Some(FilesSizes), Top),
+     p("folder_sizes_button", Some(FilesSizes), Top),
+     p("disk_list_width", None, Bookkeeping),
+@@ -1464,7 +1463,6 @@ pub(crate) const LABELS: &[(&str, &str, Shown)] = &[
+     ("folder_contents_on_hover", "Üzerine gelince klasör içeriğini göster", Shown::Switch),
+     ("duplicates_min_mb", "En küçük kopya dosya", Shown::Name),
+     ("folder_size_on_disk", "Klasörlerde disk üzerindeki boyutu göster", Shown::Switch),
+-    ("folder_sizes_everything", "Klasör boyutlarını Everything'den al", Shown::Switch),
+     ("folder_sizes_on_network", "Ağ sürücülerinde de hesapla", Shown::Switch),
+     ("preview_details", "Önizlemede dosya bilgileri", Shown::Switch),
+     ("preview_folder_contents", "Önizlemede klasör içeriği", Shown::Switch),
+diff --git a/crates/rf-app/src/settings_view.rs b/crates/rf-app/src/settings_view.rs
+index 95971d1..dd7edd6 100644
+--- a/crates/rf-app/src/settings_view.rs
++++ b/crates/rf-app/src/settings_view.rs
+@@ -7334,13 +7334,6 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+         Some(t!("Önizleme seçilen klasörün boyutunu kendiliğinden hesaplamaz; altındaki Boyutu hesapla düğmesine basılınca hesaplar")),
+         sw("preview-folder-size", p, s.preview_folder_size_on_request, |s, v| s.preview_folder_size_on_request = v),
+     ));
+-    v.push(card(
+-        p,
+-        L::Search,
+-        t!("Klasör boyutlarını Everything'den al"),
+-        Some(t!("Everything açıksa ve klasör boyutlarını dizinliyorsa (Seçenekler › Dizinler › Klasör boyutunu dizinle), klasör boyutları diski taramadan onun dizininden gelir. Everything'in bilmediği klasörler yalnızca «Klasör boyutlarını hesapla» açıkken ya da elle istendiğinde ölçülür.")),
+-        sw("sizes-everything", p, s.folder_sizes_everything, |s, v| s.folder_sizes_everything = v),
+-    ));
+     // issue 1378
+     v.push(section(p, t!("Disk kullanımı")));
+     v.push(card(
+diff --git a/crates/rf-settings/src/lib.rs b/crates/rf-settings/src/lib.rs
+index 4826f91..5c83ece 100644
+--- a/crates/rf-settings/src/lib.rs
++++ b/crates/rf-settings/src/lib.rs
+@@ -4006,6 +4006,14 @@ impl Settings {
+         // Taken before the migration, so a migrated value counts as this process's change and is written.
+         *BASELINE.lock() = toml::Table::try_from(&s).ok();
+         s.migrate();
++        if std::env::var_os("WING_DATA").is_some() {
++            s.run_in_background = false;
++            s.dock_enabled = false;
++            s.quick_search_win_key = false;
++            s.auto_update = false;
++            s.folder_sizes_everything = false;
++            s.name_index = std::env::var("WING_NAME_INDEX").as_deref() != Ok("0");
++        }
+         s
+     }
+ 
+diff --git a/crates/rf-win/src/lib.rs b/crates/rf-win/src/lib.rs
+index 7d2c391..ca92001 100644
+--- a/crates/rf-win/src/lib.rs
++++ b/crates/rf-win/src/lib.rs
+@@ -58,7 +58,7 @@ pub mod fastdelete;
+ pub mod fastrecycle;
+ pub mod fileops;
+ pub mod foldersize;
+-pub mod everything;
++pub mod wing_search;
+ pub mod sysparams;
+ pub mod overlays;
+ pub mod press_activate;
+diff --git a/crates/rf-win/src/nameindex.rs b/crates/rf-win/src/nameindex.rs
+index 1b35060..cca18e2 100644
+--- a/crates/rf-win/src/nameindex.rs
++++ b/crates/rf-win/src/nameindex.rs
+@@ -985,7 +985,7 @@ impl Index {
+         let m = Matcher::new(pattern);
+         let ascii = pattern.trim().to_ascii_lowercase();
+         // (the plain-bytes search is for a plain part of a name only: not a pattern, not a text with `ext:` words)
+-        let fast = !ascii.is_empty() && ascii.is_ascii() && !ascii.contains(['*', '?']) && !matches!(m, Matcher::Ext(..));
++        let fast = !ascii.is_empty() && ascii.is_ascii() && !ascii.contains(['*', '?']) && !matches!(m, Matcher::Ext(..) | Matcher::Wing(..));
+         let needle = ascii.as_bytes();
+         let threads = std::thread::available_parallelism().map_or(4, |t| t.get()).clamp(1, 16);
+         // each different name once: which ones match (a bit per name)
+@@ -1666,6 +1666,31 @@ mod tests {
+         n
+     }
+ 
++    #[test]
++    fn wing_korean_name_index_and_changes() {
++        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
++        let temp = std::env::temp_dir().join(format!("wing-index-{}-{stamp}", std::process::id()));
++        std::fs::create_dir(&temp).unwrap();
++        let root = temp.as_path();
++        let draft = root.join("2026 회의 초안.pdf");
++        let done = root.join("12월 2026 회의.pdf");
++        std::fs::write(&draft, b"a").unwrap();
++        std::fs::write(&done, b"b").unwrap();
++        std::fs::write(root.join("회의 2026.txt"), b"c").unwrap();
++        let mut ix = Index::build(root, &AtomicBool::new(false));
++        let query = "회의 2026 !초안 ext:pdf";
++        assert_eq!(ix.search(query, None, false, 99).unwrap(), vec![done.clone()]);
++        assert_eq!(ix.search("*.txt | *초안*", None, false, 99).unwrap().len(), 2);
++        assert_eq!(ix.search("\"2026 회의\"", None, false, 99).unwrap().len(), 2);
++        std::fs::rename(&done, root.join("보관.pdf")).unwrap();
++        ix.refresh_dirs(&[root.to_path_buf()], &AtomicBool::new(false));
++        assert!(ix.search(query, None, false, 99).unwrap().is_empty());
++        for name in ["2026 회의 초안.pdf", "보관.pdf", "회의 2026.txt"] {
++            std::fs::remove_file(root.join(name)).unwrap();
++        }
++        std::fs::remove_dir(root).unwrap();
++    }
++
+     #[test]
+     fn builds_and_finds_case_insensitively() {
+         let root = tree("find");
+diff --git a/crates/rf-win/src/search/matcher.rs b/crates/rf-win/src/search/matcher.rs
+index 76a0203..578d283 100644
+--- a/crates/rf-win/src/search/matcher.rs
++++ b/crates/rf-win/src/search/matcher.rs
+@@ -10,6 +10,8 @@ pub(crate) fn fold(s: &str) -> Vec<char> {
+ }
+ 
+ pub enum Matcher {
++    #[cfg(windows)]
++    Wing(crate::wing_search::Query<Matcher>),
+     All,
+     Substr {
+         chars: Vec<char>,
+@@ -25,9 +27,17 @@ pub enum Matcher {
+ 
+ impl Matcher {
+     pub fn new(pattern: &str) -> Self {
++        #[cfg(windows)]
++        if crate::wing_search::expression(pattern) {
++            return Matcher::Wing(crate::wing_search::Query::compile(pattern, Self::atom));
++        }
++        Self::atom(pattern)
++    }
++
++    fn atom(pattern: &str) -> Self {
+         if rf_core::namefilter::has_ext_word(pattern) {
+             let f = rf_core::namefilter::parse(pattern);
+-            return Matcher::Ext(Box::new(Matcher::new(&f.name)), f);
++            return Matcher::Ext(Box::new(Matcher::atom(&f.name)), f);
+         }
+         let chars = fold(pattern.trim());
+         if chars.is_empty() {
+@@ -46,6 +56,8 @@ impl Matcher {
+ 
+     pub fn is_match(&self, name: &str) -> bool {
+         match self {
++            #[cfg(windows)]
++            Matcher::Wing(query) => query.matches(|m| m.is_match(name)),
+             Matcher::All => true,
+             Matcher::Substr { chars, ascii } => {
+                 if name.is_ascii() {
+diff --git a/crates/rf-win/src/wing_search.rs b/crates/rf-win/src/wing_search.rs
+new file mode 100644
+index 0000000..6b9de7b
+--- /dev/null
++++ b/crates/rf-win/src/wing_search.rs
+@@ -0,0 +1,79 @@
++//! Compiled once per search. Matching stays in the RustyFiles process.
++//! Spaces are AND, pipes are OR, an initial ! excludes, and quotes group a phrase.
++//! Each atom is compiled by the same filename/glob/extension matcher as a folder walk.
++pub struct Query<T>(Vec<Vec<(bool, T)>>);
++
++pub fn expression(text: &str) -> bool {
++    let s = text.trim();
++    s.starts_with('!') || s.contains(['"', '|']) || s.chars().any(char::is_whitespace)
++}
++
++impl<T> Query<T> {
++    pub fn compile(text: &str, atom: impl Fn(&str) -> T) -> Self {
++        let mut groups = Vec::new();
++        let mut terms = Vec::new();
++        let mut word = String::new();
++        let mut quoted = false;
++        let mut negative = false;
++        let mut started = false;
++        for ch in text.chars().chain(std::iter::once('\0')) {
++            if ch == '\0' || (!quoted && (ch.is_whitespace() || ch == '|')) {
++                if !word.is_empty() {
++                    terms.push((negative, atom(&word)));
++                    word.clear();
++                }
++                if (ch == '|' || ch == '\0') && !terms.is_empty() {
++                    groups.push(std::mem::take(&mut terms));
++                }
++                negative = false;
++                started = false;
++            } else {
++                if ch == '"' {
++                    quoted = !quoted;
++                } else if !started && ch == '!' {
++                    negative = true;
++                } else {
++                    word.push(ch);
++                }
++                started = true;
++            }
++        }
++        Self(groups)
++    }
++
++    pub fn matches(&self, check: impl Fn(&T) -> bool) -> bool {
++        self.0.iter().any(|group| group.iter().all(|(neg, term)| check(term) != *neg))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn hit(q: &str, n: &str) -> bool {
++        let m = Query::compile(q, |s| s.to_lowercase());
++        let n = n.to_lowercase();
++        m.matches(|s| n.contains(s))
++    }
++    #[test]
++    fn korean_terms_are_unordered() {
++        assert!(hit("회의 2026", "2026년 12월 회의록.txt"));
++        assert!(!hit("회의 2026", "2025년 회의록.txt"));
++    }
++    #[test]
++    fn negatives_phrases_and_or() {
++        let q = r#""최종 보고서" !초안 | memo"#;
++        assert!(hit(q, "12월 최종 보고서.pdf"));
++        assert!(!hit(q, "최종 보고서 초안.pdf"));
++        assert!(!hit(q, "최종 새 보고서.pdf"));
++        assert!(hit(q, "MEMO.txt"));
++        assert!(hit(r#""!중요""#, "!중요.txt"));
++    }
++    #[test]
++    fn typing_never_introduces_an_empty_match_all_branch() {
++        assert!(!hit(" | | ", "anything.txt"));
++        assert!(!hit("draft | ", "other.txt"));
++        assert!(hit("\"회의 기록", "회의 기록.txt"));
++        assert!(!expression("*.pdf"));
++        assert!(expression("보고서 !임시"));
++    }
++}

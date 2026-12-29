@@ -1,0 +1,16 @@
+[package]
+name = "achmage-wing"
+version = "1.0.0-dev.1"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+rust-version = "1.85"
+
+[[bin]]
+name = "aw"
+path = "core/main.rs"
+
+[profile.release]
+strip = true
+opt-level = "s"
+lto = "thin"
