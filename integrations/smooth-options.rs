@@ -49,6 +49,59 @@ pub fn draft() -> std::sync::MutexGuard<'static, Draft> {
 pub fn installed(key: &str) -> bool {
     available() && catalog().iter().position(|x| x["key"] == key).is_some_and(|i| draft().original[i])
 }
+/// Resolve only known Windows applications or trusted system executables.
+/// Never replace a document shortcut or a program by its display name.
+fn replacement(id: &str) -> Option<(&'static str, &'static str)> {
+    let key = id.to_ascii_lowercase().replace('/', "\\");
+    let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_ascii_lowercase();
+    let file = key.strip_prefix(&format!("{system}\\")).unwrap_or(&key);
+    match file {
+        "microsoft.windows.explorer" | "explorer.exe" => Some(("files","files")),
+        "microsoft.windowsnotepad_8wekyb3d8bbwe!app" | "notepad.exe" | r"system32\notepad.exe" => Some(("note","note")),
+        "microsoft.windowscalculator_8wekyb3d8bbwe!app" | "calc.exe" | r"system32\calc.exe" => Some(("calc","calc")),
+        "microsoft.windows.photos_8wekyb3d8bbwe!app" => Some(("photo","photo")),
+        "microsoft.zunemusic_8wekyb3d8bbwe!microsoft.zunemusic" | "microsoft.zunevideo_8wekyb3d8bbwe!microsoft.zunevideo" | "wmplayer.exe" => Some(("media","media")),
+        "microsoft.screensketch_8wekyb3d8bbwe!app" | "snippingtool.exe" | r"system32\snippingtool.exe" => Some(("shot","shot")),
+        r"system32\taskmgr.exe" | "taskmgr.exe" | "microsoft.windows.taskmanager" => Some(("argus","monitor")),
+        _ => None,
+    }
+}
+
+pub fn launch_for(st: &crate::state::State, id: &str) -> Option<&'static str> {
+    if !available() { return None; }
+    let direct = replacement(id);
+    let app = st.app(id);
+    let matched = direct.or_else(|| app.and_then(|a| replacement(&a.target))).or_else(|| {
+        let link = st.shortcuts.iter().find(|s| s.file.eq_ignore_ascii_case(id) || s.id.eq_ignore_ascii_case(id))?;
+        replacement(&link.program).or_else(|| replacement(&link.id))
+    }).or_else(|| {
+        // Imported Windows taskbar pins can outlive their source .lnk.
+        let pinned = std::path::PathBuf::from(std::env::var_os("APPDATA")?)
+            .join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\File Explorer.lnk");
+        id.eq_ignore_ascii_case(&pinned.to_string_lossy()).then_some(("files","files"))
+    });
+    let (key, action) = matched?;
+    installed(key).then_some(action)
+}
+
+#[test]
+fn wing_routes_windows_identities_but_leaves_other_programs_alone() {
+    for (id, action) in [
+        ("Microsoft.Windows.Explorer","files"),
+        (r"C:\Windows\System32\Taskmgr.exe","monitor"),
+        ("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App","note"),
+        ("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App","calc"),
+        ("Microsoft.Windows.Photos_8wekyb3d8bbwe!App","photo"),
+        ("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic","media"),
+        ("Microsoft.ScreenSketch_8wekyb3d8bbwe!App","shot"),
+    ] {
+        assert_eq!(replacement(id).unwrap().1,action);
+    }
+    for id in [r"D:\My Apps\notepad.exe",r"D:\Work\File Explorer.lnk","My Photos","ms-settings:defaultapps"] {
+        assert!(replacement(id).is_none());
+    }
+}
+
 pub fn act(command: &str, index: usize) -> std::io::Result<()> {
     use std::io::{Error,ErrorKind};
     let invalid = || Error::new(ErrorKind::InvalidInput,"Invalid Wing command");
@@ -60,7 +113,7 @@ pub fn act(command: &str, index: usize) -> std::io::Result<()> {
             return Ok(());
         }
         "undo" => { state.selected = state.original.clone(); return Ok(()); }
-        "apply" | "files" | "monitor" | "off" | "rescue" | "shot" | "record" | "stop" => {}
+        "apply" | "defaults" | "files" | "note" | "photo" | "media" | "calc" | "monitor" | "off" | "rescue" | "shot" | "record" | "stop" => {}
         _ => return Err(invalid()),
     }
     let path = std::env::current_exe()?;

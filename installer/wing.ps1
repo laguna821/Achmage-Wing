@@ -1,6 +1,6 @@
 # Uses the packaged PowerShell 7 runtime. Nothing in status/doctor changes the desktop.
 [CmdletBinding()]
-param([ValidateSet('settings','start','off','rescue','status','doctor','unregister','features','configure','apply')][string]$Action='status',[switch]$Objects,[string]$Selection)
+param([ValidateSet('settings','defaults','start','off','rescue','status','doctor','unregister','features','configure','apply')][string]$Action='status',[switch]$Objects,[string]$Selection)
 $ErrorActionPreference='Stop'
 $Root=$PSScriptRoot
 $HomeDir=Join-Path $env:LOCALAPPDATA 'Achmage\Wing'
@@ -115,7 +115,11 @@ function Restore-Previous($old){
 }
 function Stop-Session([bool]$Rescue,[bool]$Restore){
   $old=Read-Original
-  if((Get-RunValue 'AchmageWing') -eq ('"'+$Aw+'" start')){Set-RunValue 'AchmageWing' ''}
+  if($Restore -or $Rescue){
+    Undo-WingFolders
+    Sync-WingVicinae @{}
+  }
+  if((Get-RunValue 'AchmageWing') -in @(('"'+$Aw+'" start'),('"'+$Bar+'" --wing start'))){Set-RunValue 'AchmageWing' ''}
   if((Test-Path -LiteralPath $SettingsFile) -and (Test-Path -LiteralPath $Aw)){
     & $Aw __stopkeys
     if($LASTEXITCODE -ne 0){throw 'Unable to release Wing shortcuts'}
@@ -162,7 +166,9 @@ function Start-Session($c){
     if(@('key_files','key_shot','key_record','key_monitor','key_rescue')|Where-Object {$c[$_] -eq '1'}){
       Start-Process -FilePath $Aw -ArgumentList '__keys' -WindowStyle Hidden
     }
-    if($c.login -eq '1'){Set-RunValue 'AchmageWing' ('"'+$Aw+'" start')}
+    Set-WingFolders $c
+    try{Sync-WingVicinae $c}catch{Write-Warning ("Vicinae: "+$_.Exception.Message)}
+    if($c.login -eq '1'){Set-RunValue 'AchmageWing' ('"'+$Bar+'" --wing start')}
   }catch{Stop-Session $false $true;throw}
 }
 function Write-Options($c){
@@ -183,10 +189,65 @@ function Get-Inventory {
     }catch{}finally{$p.Dispose()}
   }
 }
+function Get-WingEffectiveApp([string]$ext) {
+  # Query the effective shell handler. A registered option or stale UserChoice
+  # does not prove what Windows will launch.
+  if(!('Wing.FileHandler' -as [type])){
+    Add-Type -TypeDefinition @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+namespace Wing {
+  public static class FileHandler {
+    [DllImport("shlwapi.dll",CharSet=CharSet.Unicode)]
+    static extern int AssocQueryStringW(uint flags,int kind,string ext,string verb,StringBuilder result,ref uint size);
+    public static string Executable(string ext) {
+      uint size=4096;
+      var value=new StringBuilder((int)size);
+      return AssocQueryStringW(0,2,ext,null,value,ref size)==0 ? value.ToString() : "";
+    }
+  }
+}
+"@
+  }
+  [Wing.FileHandler]::Executable($ext)
+}
+function Get-WingPreferredTypes($cfg) {
+  $seen=@{}
+  foreach($tool in 'ieum','note','photo','media'){
+    if(!(Test-WingFileTool $cfg $tool)){continue}
+    $expected=if($tool -eq 'ieum'){$IeumExe}else{Join-Path $Root ('launchers\'+(Get-WingAppTitle $tool)+'.exe')}
+    $exts=@(foreach($ext in $FileTypes[$tool]){
+      if($tool -eq 'ieum' -and $ext -eq '.txt' -and (Test-WingFileTool $cfg 'note')){continue}
+      if(!$seen.ContainsKey($ext)){$seen[$ext]=$true;$ext}
+    })
+    if($exts.Count){[pscustomobject]@{Tool=$tool;Extensions=$exts;Executable=$expected}}
+  }
+}
+function Get-WingDefaultState($cfg) {
+  foreach($row in Get-WingPreferredTypes $cfg){
+    $pending=@($row.Extensions|Where-Object {(Get-WingEffectiveApp $_) -ine $row.Executable})
+    [pscustomobject]@{Tool=$row.Tool;Count=$row.Extensions.Count;Pending=$pending}
+  }
+}
 function Show-Diagnostics {
   $items=@(Get-Inventory)
   [PSCustomObject]@{Layout=(Get-Layout);WingProcesses=$items.Count;Startup=[bool](Get-RunValue 'AchmageWing');Recovery=[bool](Read-Original);BuiltInNameIndex=($cfg.name_index -eq '1')} | Format-List
   $items | Format-Table -AutoSize
+  foreach($cls in 'Directory','Drive'){
+    $handler=Get-Item -LiteralPath "$(Get-FolderBase)\$cls\shell\open\command" -ErrorAction SilentlyContinue
+    $enabled=$handler -and $handler.GetValue('') -ceq (Get-FolderCommand)
+    "$cls -> Wing: $enabled"
+  }
+  foreach($row in Get-WingDefaultState $cfg){
+    "$($row.Tool) defaults: $($row.Count - $row.Pending.Count)/$($row.Count)"
+    if($row.Pending.Count){"  Windows selection pending: $($row.Pending -join ' ')"}
+  }
+  $v=Get-VicinaeFiles
+  if($v.installed){
+    $receipt=if(Test-Path -LiteralPath $v.receipt){[IO.File]::ReadAllText($v.receipt)|ConvertFrom-Json -AsHashtable}
+    "Vicinae: $($receipt.links.Count) launchers, $($receipt.aliases.Count) voice aliases"
+  }
   if($Action -eq 'doctor' -and (Own-Process $Desktop)){& $Lwm query hotkeys}
   if($Objects){
     Add-Type -Path (Join-Path $Root 'Objects.cs')
@@ -206,10 +267,12 @@ function Show-Diagnostics {
 . (Join-Path $Root 'ownership.ps1')
 . (Join-Path $Root 'restore.ps1')
 . (Join-Path $Root 'settings.ps1')
+. (Join-Path $Root 'defaults-ui.ps1')
+. (Join-Path $Root 'vicinae.ps1')
 $cfg=Read-Options
 Use-Environment $cfg
 $mutex=$null
-if($Action -notin 'status','doctor','features'){
+if($Action -notin 'status','doctor','features','defaults'){
   $mutex=[Threading.Mutex]::new($false,('Local\AchmageWing.Config.'+(Get-Scope)))
   try{$owned=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
   if(!$owned){$mutex.Dispose();throw 'Another Wing configuration change is in progress.'}
@@ -218,6 +281,7 @@ try{
 switch($Action){
   'features' {$Labels.Keys;return}
   'status' {Show-Diagnostics;return}
+  'defaults' {Show-WingDefaultReview $cfg;return}
   'doctor' {Show-Diagnostics;return}
   'settings' {
     if(Own-Process $Bar){Start-Process -FilePath $Bar}

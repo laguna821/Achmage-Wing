@@ -1,14 +1,14 @@
 [
   {"key":"bar","group":0,"label":"Smooth taskbar|Smooth 작업표시줄","detail":"Hide the Windows bar while Smooth is running.|사용 중에만 Windows 작업표시줄을 숨깁니다.","needs":"","stacked":false},
   {"key":"menu","group":0,"label":"Start menu|시작 메뉴","detail":"Windows key|Windows 키","needs":"bar","stacked":false},
-  {"key":"switcher","group":0,"label":"Alt+Tab switcher|Alt+Tab 창 전환","detail":"|","needs":"bar","stacked":false},
-  {"key":"wm","group":0,"label":"LeopardWM window layout|LeopardWM 창 배치","detail":"Uses the current monitor layout.|모니터 위치에 맞춰 전환 방식을 고릅니다.","needs":"","stacked":false},
+  {"key":"switcher","group":0,"label":"Alt+Tab switcher|Alt+Tab 창 전환","detail":"Display number and direction|모니터 번호와 방향 표시","needs":"bar","stacked":false},
+  {"key":"wm","group":0,"label":"LeopardWM window layout|LeopardWM 창 배치","detail":"Win + F keeps the bar. Maximize hides it.|Win + F는 바 유지, 최대화 버튼은 바 숨김","needs":"","stacked":false},
   {"key":"horizontal","group":0,"label":"Horizontal navigation|좌우 순환","detail":"Win + ← / →|Win + ← / →","needs":"wm","stacked":false},
   {"key":"vertical","group":0,"label":"Swap stacked workspaces|상하 화면 교환","detail":"Win + ↑ / ↓|Win + ↑ / ↓","needs":"wm","stacked":true},
   {"key":"wheel","group":0,"label":"Swap with the mouse wheel|휠로 화면 교환","detail":"Win + wheel|Win + 휠","needs":"wm","stacked":true},
   {"key":"overview","group":0,"label":"Overview and pause|전체 보기와 일시 정지","detail":"Ctrl + Alt + Space / P|Ctrl + Alt + Space / P","needs":"wm","stacked":false},
   {"key":"key_rescue","group":0,"label":"Emergency shortcut|긴급 복구 단축키","detail":"Win + Ctrl + Esc|Win + Ctrl + Esc","needs":"wm","stacked":false},
-  {"key":"files","group":1,"label":"RustyFiles file manager|RustyFiles 탐색기","detail":"|","needs":"","stacked":false},
+  {"key":"files","group":1,"label":"RustyFiles file manager|RustyFiles 탐색기","detail":"Use for pinned Explorer and opening folders.|고정된 탐색기 아이콘과 폴더 열기에 사용합니다.","needs":"","stacked":false},
   {"key":"key_files","group":1,"label":"Open file manager|탐색기 단축키","detail":"Win + E|Win + E","needs":"files","stacked":false},
   {"key":"name_index","group":1,"label":"Built-in filename index|내장 파일명 색인","detail":"Search in RustyFiles. Try  report !draft ext:pdf|탐색기 안에서 검색합니다. 예시  회의 !초안 ext:pdf","needs":"files","stacked":false},
   {"key":"note","group":1,"label":"WinRust Notepad|WinRust 메모장","detail":"|","needs":"","stacked":false},
@@ -21,6 +21,6 @@
   {"key":"key_record","group":2,"label":"Recording shortcut|녹화 단축키","detail":"Win + Shift + R|Win + Shift + R","needs":"record","stacked":false},
   {"key":"argus","group":2,"label":"Argus monitor|Argus 자원 관리","detail":"Starts on demand.|필요할 때만 실행합니다.","needs":"","stacked":false},
   {"key":"key_monitor","group":2,"label":"Monitor shortcut|자원 관리 단축키","detail":"Ctrl + Shift + Esc|Ctrl + Shift + Esc","needs":"argus","stacked":false},
-  {"key":"associations","group":1,"label":"Register as default app choices|기본 앱 후보에 등록","detail":"Choose file types in Windows Settings.|연결할 확장자는 Windows 설정에서 선택합니다.","needs":"","stacked":false},
+  {"key":"associations","group":1,"label":"Folder and file associations|폴더와 파일 연결","detail":"When enabled, Notepad opens TXT and LOG. IeumOffice opens Markdown and supported documents.|메모장을 켜면 TXT와 LOG가 메모장으로 열립니다. MD와 지원 문서는 이음오피스로 열립니다.","needs":"","stacked":false,"ieumOffice":{"extensions":["docx","odt","xlsx","xlsm","xls","csv","tsv","ods","pptx","pdf","md","markdown","txt","json","html","htm","xmind","hwp","hwpx","epub","drawio","dio","vsdx","whiteboard","voicenote","excalidraw","png","jpg","jpeg","webp","gif","bmp","mm","twd","doc","dot","ppt"],"doubleExtensions":["drawio.svg","drawio.png","excalidraw.svg","excalidraw.png"]}},
   {"key":"login","group":3,"label":"Start at sign-in|로그인 시 시작","detail":"|","needs":"","stacked":false}
 ]

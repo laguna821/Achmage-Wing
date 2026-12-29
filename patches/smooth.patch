@@ -1,8 +1,115 @@
+diff --git a/crates/core/src/config.rs b/crates/core/src/config.rs
+index a8e1a50..2ccc9ba 100644
+--- a/crates/core/src/config.rs
++++ b/crates/core/src/config.rs
+@@ -16,6 +16,7 @@ macro_rules! choice {
+ }
+
+ choice!(Edge { Bottom, Top });
++choice!(SwitchLayout { Auto, Stacked, SideBySide });
+ choice!(
+     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
+     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
+@@ -191,7 +192,8 @@ pub struct Bar {
+     /// Open panels beside the bar without moving its islands.
+     pub floating_panels: bool,
+     pub hide: Hide,
+-    /// Only while the bar never hides.
++    pub switch_layout: SwitchLayout,
++    /// Also available for Wing's work-area fullscreen in covered mode.
+     pub reserve_space: bool,
+     /// App icon size in device-independent pixels.
+     pub icon_size: f32,
+@@ -345,6 +347,7 @@ impl Default for Bar {
+             apps_on: AppsOn::Everywhere,
+             floating_panels: false,
+             hide: Hide::Never,
++            switch_layout: SwitchLayout::Auto,
+             reserve_space: true,
+             icon_size: 26.0,
+             magnify: true,
+diff --git a/crates/platform/src/wins.rs b/crates/platform/src/wins.rs
+index 3bf62bb..d0cb8b3 100644
+--- a/crates/platform/src/wins.rs
++++ b/crates/platform/src/wins.rs
+@@ -396,6 +396,13 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
+     r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom
+ }
+
++// A managed Wing window keeps its resizing frame in fullscreen. Compare
++// DWM's visible bounds, not the invisible resize margins or a maximized rect.
++fn wing_monitor_fit(frame: RECT, monitor: RECT) -> bool {
++    frame.left.abs_diff(monitor.left) <= 1 && frame.top.abs_diff(monitor.top) <= 1
++        && frame.right.abs_diff(monitor.right) <= 1 && frame.bottom.abs_diff(monitor.bottom) <= 1
++}
++
+ /// The monitor a window covers completely, taskbar area included.
+ pub fn fullscreen(h: isize) -> Option<isize> {
+     unsafe {
+@@ -420,7 +427,26 @@ pub fn fullscreen(h: isize) -> Option<isize> {
+             return None;
+         }
+         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
+-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor).then_some(m.0 as isize)
++        let zoomed = IsZoomed(w).as_bool();
++        let name = class(w);
++        let monitor = i.rcMonitor;
++        if is_fullscreen_window(&name, style, zoomed, r, monitor) {
++            return Some(m.0 as isize);
++        }
++        static WING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++        if !zoomed && !style.contains(WS_MAXIMIZE) && style.contains(WS_THICKFRAME)
++            && r.left <= monitor.left + 1 && r.top <= monitor.top + 1
++            && r.right >= monitor.right - 1 && r.bottom >= monitor.bottom - 1
++            && *WING.get_or_init(|| std::env::var("WING_WM").as_deref() == Ok("1"))
++            && is_fullscreen_window(&name, WS_POPUP, false, monitor, monitor)
++        {
++            let mut frame = RECT::default();
++            if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut frame as *mut _ as _, size_of::<RECT>() as u32).is_ok()
++                && wing_monitor_fit(frame, monitor) {
++                return Some(m.0 as isize);
++            }
++        }
++        None
+     }
+ }
+ /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?
+@@ -687,6 +713,14 @@ mod tests {
+         }
+     }
+     #[test]
++    fn wing_monitor_fit_distinguishes_work_area_and_second_monitor() {
++        let panel = RECT { left: 0, top: 1440, right: 3440, bottom: 2880 };
++        assert!(wing_monitor_fit(panel, panel));
++        assert!(!wing_monitor_fit(RECT { bottom: 2793, ..panel }, panel));
++        assert!(!wing_monitor_fit(RECT { top: 0, bottom: 1440, ..panel }, panel));
++        assert!(!wing_monitor_fit(RECT { right: 1720, ..panel }, panel));
++    }
++    #[test]
+     fn borderless_maximised_windows_are_not_full_screen() {
+         let screen = RECT { left: 0, top: 0, right: 2560, bottom: 1600 };
+         let over = RECT { left: -7, top: -7, right: 2567, bottom: 1607 };
 diff --git a/crates/shell/src/acts.rs b/crates/shell/src/acts.rs
-index c413777..90d8780 100644
+index c413777..e142f01 100644
 --- a/crates/shell/src/acts.rs
 +++ b/crates/shell/src/acts.rs
-@@ -348,6 +348,12 @@ impl App {
+@@ -39,6 +39,7 @@ impl App {
+         }
+         match a {
+             Act::None | Act::Slide(_) => {}
++            Act::SwitchEdge(id, by) => self.scroll_switch_strip(id, by),
+             Act::Open(What::Menu(m)) => {
+                 // A menu of the bar has nothing to do with the panel that is open next to it.
+                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
+@@ -124,6 +125,7 @@ impl App {
+                     self.say(tr("Windows did not allow it"), "");
+                 }
+             }
++            Act::Window(h) if self.panel() == Some(&What::Switcher) => self.commit_switch(h),
+             Act::Window(h) => {
+                 self.close(false);
+                 wins::activate(h);
+@@ -348,6 +350,12 @@ impl App {
                  self.st.screen_day = d.clamp(-59, 0);
                  self.dirty |= topic::VIEW | topic::SCREEN;
              }
@@ -15,7 +122,7 @@ index c413777..90d8780 100644
              Act::Url(u) => {
                  self.expect();
                  self.close(false);
-@@ -376,6 +382,13 @@ impl App {
+@@ -376,6 +384,13 @@ impl App {
                  self.set_field(None);
                  self.set(|c| c.weather.town = Some(t));
              }
@@ -29,11 +136,44 @@ index c413777..90d8780 100644
              Act::Set(f) => self.set(|c| f(c)),
              Act::Autostart(on) => {
                  if let Err(e) = crate::install::set_autostart(on) {
+@@ -431,6 +446,9 @@ impl App {
+     }
+     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
+     fn app(&mut self, id: &str, monitor: isize) {
++        if self.st.pins().iter().any(|p| p == id) && crate::wing_options::launch_for(&self.st, id).is_some() {
++            return self.launch(id.to_owned(), false);
++        }
+         let w = self.windows_of(id, monitor);
+         let front = w.iter().position(|h| *h == self.st.active);
+         let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
+@@ -470,6 +488,14 @@ impl App {
+     fn launch(&mut self, id: String, admin: bool) {
+         self.expect();
+         self.close(false);
++        if !admin {
++            if let Some(action) = crate::wing_options::launch_for(&self.st, &id) {
++                if let Err(e) = crate::wing_options::act(action, 0) {
++                    self.say("Achmage Wing", &e.to_string());
++                }
++                return;
++            }
++        }
+         self.starts(&id);
+         util::thread("launch", move || {
+             apps::launch(&id, admin);
 diff --git a/crates/shell/src/app.rs b/crates/shell/src/app.rs
-index 208c439..c1ec7c5 100644
+index 208c439..869b044 100644
 --- a/crates/shell/src/app.rs
 +++ b/crates/shell/src/app.rs
-@@ -247,7 +247,16 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
+@@ -62,6 +62,7 @@ pub enum Tick {
+     /// Icons of what is being started hop again.
+     Hop,
+     Switcher,
++    SwitchEdge,
+     Apps,
+     Files,
+     Towns,
+@@ -247,7 +248,16 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
  impl App {
      pub fn new(run: Run) -> Result<App> {
          let _ = std::fs::create_dir_all(util::data_dir());
@@ -51,7 +191,7 @@ index 208c439..c1ec7c5 100644
          let look = util::system_look();
          win::register()?;
          let host = win::host()?;
-@@ -345,6 +354,8 @@ impl App {
+@@ -345,6 +355,8 @@ impl App {
          a.take_over();
          // Everything else arrives while the bar is already there.
          wins::watch(a.link.post(Msg::Windows));
@@ -60,7 +200,15 @@ index 208c439..c1ec7c5 100644
          os::privacy::watch(a.link.post(Msg::InUse));
          os::apps::watch(a.link.post(|()| Msg::AppsChanged));
          a.refresh_apps();
-@@ -811,7 +822,7 @@ impl App {
+@@ -625,6 +637,7 @@ impl App {
+             }
+             Tick::Hop => self.hop(),
+             Tick::Switcher => self.open_switcher(),
++            Tick::SwitchEdge => self.switch_edge_tick(),
+             Tick::Apps => {
+                 self.apps_at = None;
+                 self.refresh_apps();
+@@ -811,7 +824,7 @@ impl App {
                  self.save();
              }
              Ev::Call(Call::Quit) => self.quit(),
@@ -69,8 +217,26 @@ index 208c439..c1ec7c5 100644
              Ev::Drop(h, files, text) => self.dropped(h, files, text),
              Ev::Drag(h, at) => self.dragged(h, at),
              Ev::Ask(h, n, a) => self.asked(h, n, a),
-@@ -1390,7 +1401,8 @@ impl App {
- 
+@@ -1223,6 +1236,7 @@ impl App {
+
+     fn monitors(&self) -> Vec<util::Monitor> {
+         let all = util::monitors();
++        crate::wing::set_displays(&all);
+         match self.run.screens {
+             0 if self.st.cfg.bar.all_screens => all,
+             0 => all.into_iter().take(1).collect(),
+@@ -1347,7 +1361,8 @@ impl App {
+     fn reserve(&mut self) {
+         let c = &self.st.cfg;
+         wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
+-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
++        let wing = std::env::var("WING_WM").as_deref() == Ok("1");
++        let on = c.bar.reserve_space && reserve_strip(c.bar.hide, wing) && c.general.replace_taskbar && !self.run.trial;
+         for s in &mut self.screens {
+             s.reserve(&self.st, on);
+         }
+@@ -1390,7 +1405,8 @@ impl App {
+
      /// Read the list of windows and match them with apps.
      pub fn windows(&mut self) {
 -        let list = self.lister.list();
@@ -79,11 +245,65 @@ index 208c439..c1ec7c5 100644
          let st = &mut self.st;
          let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
          let mut owner = HashMap::new();
+@@ -2237,6 +2253,12 @@ impl App {
+     }
+ }
+
++// Wing uses the system work area for Win+F. A deliberately immersive
++// tile still reaches the physical panel and hides this monitor's bar.
++fn reserve_strip(hide: Hide, wing: bool) -> bool {
++    hide == Hide::Never || (wing && hide == Hide::Covered)
++}
++
+ /// Whether Smooth should step aside for a game.
+ /// While already stepped aside, keep hands off as long as a native Windows shell overlay (Start
+ /// menu, Search, Task View) holds foreground focus so a second `Win` press closes the native menu
+@@ -2265,6 +2287,14 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
+ mod tests {
+     use super::*;
+
++    #[test]
++    fn wing_keeps_space_when_covered_but_respects_always_hidden() {
++        assert!(reserve_strip(Hide::Never, true));
++        assert!(reserve_strip(Hide::Covered, true));
++        assert!(!reserve_strip(Hide::Covered, false));
++        assert!(!reserve_strip(Hide::Always, true));
++    }
++
+     #[test]
+     fn step_aside_survives_native_start_menu_until_focus_leaves() {
+         // Enter game mode when a fullscreen game covers a screen.
 diff --git a/crates/shell/src/input.rs b/crates/shell/src/input.rs
-index 669cb05..002bde0 100644
+index 669cb05..edf4f35 100644
 --- a/crates/shell/src/input.rs
 +++ b/crates/shell/src/input.rs
-@@ -1100,6 +1100,16 @@ impl App {
+@@ -257,6 +257,11 @@ impl App {
+         }
+         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
+         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
++        self.cancel(Tick::SwitchEdge);
++        if self.switch_cursor.is_none() && self.panel() == Some(&What::Switcher)
++            && matches!(spot.as_ref().map(|s| &s.act), Some(Act::SwitchEdge(_, _))) {
++            self.after(Tick::SwitchEdge, 280);
++        }
+         // Pointing chooses in the switcher only after the cursor has moved.
+         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
+             if self.switch_cursor.is_none() {
+@@ -1090,16 +1095,26 @@ impl App {
+             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
+             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
+             Key::SwitchDone => {
+-                let to = self.st.switch.get(self.st.selected).copied();
+-                self.end_switch(to.is_none());
+-                if let Some(h) = to {
+-                    wins::activate(h);
++                if let Some(&h) = self.st.switch.get(self.st.selected) {
++                    self.commit_switch(h);
++                } else if !self.switch_all.is_empty() {
++                    self.end_switch(true);
+                 }
+             }
+         }
      }
      /// What Windows does with Win and a letter. Only asked for when Windows did not get to see the keys.
      fn native(&mut self, k: VIRTUAL_KEY, shift: bool) {
@@ -100,18 +320,133 @@ index 669cb05..002bde0 100644
          let program = match k {
              VK_L => return util::session::lock(),
              VK_UP | VK_DOWN => return wins::resize(wins::foreground(), k == VK_UP),
+@@ -1131,9 +1146,25 @@ impl App {
+     }
+     pub fn open_switcher(&mut self) {
+         if keys::SWITCHING.load(Relaxed) && !self.switch_all.is_empty() {
+-            self.open(What::Switcher, Some(self.here()), None);
++            let here = self.here();
++            if let Some(ctx) = self.screen(here).map(|s| s.ctx) {
++                crate::views::switcher::order(&mut self.st, ctx);
++                self.switch_all.clone_from(&self.st.switch);
++            }
++            self.open(What::Switcher, Some(here), None);
++        }
++    }
++    pub fn commit_switch(&mut self, hwnd: isize) {
++        if !self.st.switch.contains(&hwnd) { return; }
++        let pid = self.st.wins.iter().find(|w| w.hwnd == hwnd).map(|w| w.pid);
++        // Clear the list before activation. A later Alt-up after a mouse
++        // click or Enter cannot commit the same selection a second time.
++        self.end_switch(false);
++        if let Some(pid) = pid {
++            crate::wing::activate_selected(hwnd, pid);
+         }
+     }
++
+     fn end_switch(&mut self, back: bool) {
+         if self.panel() == Some(&What::Switcher) {
+             self.close(back);
+@@ -1143,11 +1174,47 @@ impl App {
+     }
+     pub fn clear_switch(&mut self) {
+         self.cancel(Tick::Switcher);
++        self.cancel(Tick::SwitchEdge);
++        self.st.switch_offsets.clear();
+         keys::SWITCHING.store(false, Relaxed);
+         self.st.switch.clear();
+         self.switch_all.clear();
+     }
++    pub fn scroll_switch_strip(&mut self, id: isize, by: isize) {
++        if self.panel() != Some(&What::Switcher) { return; }
++        let Some((n, _)) = self.front() else { return };
++        let ctx = self.screens[n].ctx;
++        if crate::views::switcher::scroll(&mut self.st, ctx, id, by) {
++            self.dirty |= topic::VIEW;
++        }
++    }
++
++    pub fn switch_edge_tick(&mut self) {
++        if self.panel() != Some(&What::Switcher) || self.switch_cursor.is_some() { return; }
++        let Some((n, _)) = self.front() else { return };
++        let screen = &self.screens[n];
++        let (sx, sy) = self.pointer();
++        let (x, y) = screen.desktop_point(sx, sy);
++        let Some((slot, Some(place))) = screen.hit(&self.st, x, y) else { return };
++        let Some((spot, _)) = screen.spot(slot, place) else { return };
++        let Act::SwitchEdge(id, by) = spot.act else { return };
++        self.scroll_switch_strip(id, by);
++        self.later(Tick::SwitchEdge, 210);
++    }
++
+     fn switch_key(&mut self, k: VIRTUAL_KEY) {
++        self.cancel(Tick::SwitchEdge);
++        if matches!(k, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
++            if let Some((n, _)) = self.front() {
++                let ctx = self.screens[n].ctx;
++                let horizontal = matches!(k, VK_LEFT | VK_RIGHT);
++                let by = if matches!(k, VK_LEFT | VK_UP) { -1 } else { 1 };
++                if crate::views::switcher::arrow(&mut self.st, ctx, horizontal, by) {
++                    self.dirty |= topic::VIEW;
++                    return;
++                }
++            }
++        }
+         let filter = !self.st.draft(Field::Filter).is_empty();
+         match k {
+             VK_ESCAPE => return self.end_switch(true),
+@@ -1207,6 +1274,7 @@ impl App {
+         };
+         let v: Vec<isize> = self.switch_all.iter().filter(|h| fits(h)).copied().collect();
+         self.st.switch = v;
++        self.st.switch_offsets.clear();
+         self.st.selected = 0;
+         self.dirty |= topic::VIEW | topic::EDIT;
+         if self.waiting(Tick::Switcher) {
 diff --git a/crates/shell/src/main.rs b/crates/shell/src/main.rs
-index 17e1f94..b15d6cc 100644
+index 17e1f94..61d842d 100644
 --- a/crates/shell/src/main.rs
 +++ b/crates/shell/src/main.rs
 @@ -1,5 +1,7 @@
- #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
++#![windows_subsystem = "windows"]
  mod acts;
 +mod wing;
 +mod wing_options;
  mod app;
  mod clips;
  mod drop;
+@@ -43,6 +45,30 @@ fn main() {
+     let args: Vec<String> = std::env::args().skip(1).collect();
+     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
+     let first = arg(0);
++    // Shell shortcuts and HKCU Run need a GUI entry point. Keep aw.exe a
++    // console program so interactive commands and redirected output still work.
++    if first == "--wing" {
++        use std::os::windows::process::CommandExt;
++        let allowed = match arg(1) {
++            "start" | "settings" | "rescue" | "monitor" | "shot" | "calc" => args.len() == 2,
++            "files" | "note" | "photo" | "media" => args.len() == 2
++                || (args.len() == 3 && std::path::Path::new(arg(2)).is_absolute()),
++            _ => false,
++        };
++        if !allowed {
++            std::process::exit(2);
++        }
++        let result = std::env::current_exe().and_then(|exe| {
++            let root = exe.parent().and_then(|bar| bar.parent())
++                .ok_or_else(|| std::io::Error::other("Wing folder missing"))?;
++            std::process::Command::new(root.join("aw.exe"))
++                .args(&args[1..]).current_dir(root).creation_flags(0x08000000).spawn()
++        });
++        if result.is_err() {
++            std::process::exit(1);
++        }
++        return;
++    }
+     if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version") {
+         // A program without a console can still write to the one it was started from.
+         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
 diff --git a/crates/shell/src/search.rs b/crates/shell/src/search.rs
 index 759ab9d..9f7d72f 100644
 --- a/crates/shell/src/search.rs
@@ -126,11 +461,11 @@ index 759ab9d..9f7d72f 100644
          ("Sleep", g::MOON, Act::Session(Session::Sleep)),
          ("Restart", g::RESTART, Act::Session(Session::Restart)),
 diff --git a/crates/shell/src/state.rs b/crates/shell/src/state.rs
-index 4514b94..fe4a4d6 100644
+index 4514b94..a3877c1 100644
 --- a/crates/shell/src/state.rs
 +++ b/crates/shell/src/state.rs
 @@ -75,6 +75,10 @@ pub enum Menu {
- 
+
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
  pub enum Page {
 +    WingDesktop,
@@ -150,16 +485,33 @@ index 4514b94..fe4a4d6 100644
 +    }
 +    pub const ALL: [Page; 15] = [Page::WingDesktop, Page::WingFiles, Page::WingCapture, Page::WingRecovery, Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
  }
- 
+
  #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-@@ -151,6 +158,7 @@ pub enum Claude {
+@@ -151,6 +158,8 @@ pub enum Claude {
  /// What happens when something is clicked.
  #[derive(Clone)]
  pub enum Act {
 +    Wing(&'static str, usize),
++    SwitchEdge(isize, isize),
      None,
      Open(What),
      Toggle(What),
+@@ -429,6 +438,7 @@ pub struct State {
+     pub screen_day: i64,
+     pub wifi_ask: Option<String>,
+     pub switch: Vec<isize>,
++    pub switch_offsets: HashMap<isize, usize>,
+     pub monitor: isize,
+     /// The main one of the screens with a bar.
+     pub main: isize,
+@@ -510,6 +520,7 @@ impl State {
+             screen_day: 0,
+             wifi_ask: None,
+             switch: vec![],
++            switch_offsets: HashMap::new(),
+             monitor: 0,
+             main: 0,
+             claude_ready: false,
 diff --git a/crates/shell/src/views/home.rs b/crates/shell/src/views/home.rs
 index a5a2f0a..62f1883 100644
 --- a/crates/shell/src/views/home.rs
@@ -213,13 +565,13 @@ index d623e12..73781e3 100644
      if let Some(b) = &st.battery {
          ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, c.text);
 diff --git a/crates/shell/src/views/settings.rs b/crates/shell/src/views/settings.rs
-index c857878..97a1e5a 100644
+index c857878..dfb55e0 100644
 --- a/crates/shell/src/views/settings.rs
 +++ b/crates/shell/src/views/settings.rs
 @@ -17,8 +17,14 @@ const NAV: f32 = 216.0;
  const ROW_PAD: f32 = 16.0;
  const ROW_RADIUS: f32 = 14.0;
- 
+
 +include!("wing_pages.rs");
 +
  fn page(p: Page) -> (char, &'static str) {
@@ -247,18 +599,31 @@ index c857878..97a1e5a 100644
          let on = x == p;
          let (gl, name) = page(x);
          if on {
-@@ -199,6 +208,10 @@ fn rows(l: &mut List, p: Page) {
+@@ -199,6 +208,23 @@ fn rows(l: &mut List, p: Page) {
      let st = l.ui.st;
      let cfg = &st.cfg;
      match p {
-+        Page::WingDesktop => wing_rows(l, 0),
++        Page::WingDesktop => {
++            wing_rows(l, 0);
++            use crate::wing_options::label;
++            l.section("Alt+Tab");
++            l.pick(
++                label("Monitor layout|모니터 배치"),
++                label("One strip per display · Applies immediately|화면별 한 줄 또는 한 열 · 즉시 적용"),
++                picks!(cfg.bar.switch_layout, bar.switch_layout;
++                    label("Auto|자동") => SwitchLayout::Auto,
++                    label("Stacked|위아래") => SwitchLayout::Stacked,
++                    label("Side by side|좌우") => SwitchLayout::SideBySide),
++            );
++            l.note(label("Hover at either end to cycle through more windows on that display.|각 화면 목록의 끝에 마우스를 두면 해당 화면의 창만 순환합니다."));
++        }
 +        Page::WingFiles => wing_rows(l, 1),
 +        Page::WingCapture => wing_rows(l, 2),
 +        Page::WingRecovery => wing_rows(l, 3),
          Page::General => {
              l.section(tr("Basics"));
              let all = smooth_core::i18n::locales();
-@@ -210,8 +223,12 @@ fn rows(l: &mut List, p: Page) {
+@@ -210,8 +236,12 @@ fn rows(l: &mut List, p: Page) {
              l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
              l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
              l.section("Windows");
@@ -271,7 +636,17 @@ index c857878..97a1e5a 100644
              l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
          }
          Page::Look => {
-@@ -335,6 +352,11 @@ fn rows(l: &mut List, p: Page) {
+@@ -256,6 +286,9 @@ fn rows(l: &mut List, p: Page) {
+             );
+             match cfg.bar.hide {
+                 Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
++                Hide::Covered if std::env::var("WING_WM").as_deref() == Ok("1") => l.toggle(
++                    tr("Keep space for the bar"), crate::wing_options::label("Win + F keeps the bar. Maximize hides it.|Win + F는 바 유지, 최대화 버튼은 바 숨김"),
++                    cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
+                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
+                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
+             }
+@@ -335,6 +368,11 @@ fn rows(l: &mut List, p: Page) {
              l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
          }
          Page::Keys => {
@@ -283,7 +658,7 @@ index c857878..97a1e5a 100644
              l.section(tr("Taken over from Windows"));
              l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
              l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
-@@ -345,6 +367,7 @@ fn rows(l: &mut List, p: Page) {
+@@ -345,6 +383,7 @@ fn rows(l: &mut List, p: Page) {
                  cfg.general.clips_key,
                  |c| c.general.clips_key ^= true,
              );
@@ -291,7 +666,7 @@ index c857878..97a1e5a 100644
              l.section(tr("All shortcuts"));
              for (k, t) in [
                  ("Win", tr("Start and search")),
-@@ -466,6 +489,12 @@ fn rows(l: &mut List, p: Page) {
+@@ -466,6 +505,12 @@ fn rows(l: &mut List, p: Page) {
              l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
              l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
          }
@@ -304,12 +679,73 @@ index c857878..97a1e5a 100644
          Page::About => {
              l.section(smooth_core::APP);
              let u = &st.update;
+diff --git a/crates/shell/src/views/switcher.rs b/crates/shell/src/views/switcher.rs
+index 0a3145f..d508374 100644
+--- a/crates/shell/src/views/switcher.rs
++++ b/crates/shell/src/views/switcher.rs
+@@ -36,6 +36,10 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+     if n == 0 {
+         return (380.0, 130.0 + filter);
+     }
++    if let Some(layout) = strips(st, ctx) {
++        let (w, h) = layout.dimensions();
++        return (w + 2.0 * PAD, h + 2.0 * PAD + filter);
++    }
+     let (cols, w, h) = grid(n, ctx);
+     ((cols as f32 * w + 2.0 * PAD).max(260.0), n.div_ceil(cols) as f32 * h + 2.0 * PAD + filter)
+ }
+@@ -52,18 +56,29 @@ pub fn draw(ui: &mut Ui) {
+     if st.switch.is_empty() {
+         return ui.empty(a, g::WINDOW, tr("No windows"), if st.draft(Field::Filter).is_empty() { "" } else { tr("Nothing matches") });
+     }
++    if let Some(view) = strips(st, ui.ctx) {
++        return view.draw(ui, a);
++    }
+     let (cols, w, h) = grid(st.switch.len(), ui.ctx);
+     let left = a.cx() - cols as f32 * w / 2.0;
+-    for (i, hwnd) in st.switch.iter().enumerate() {
+-        let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
+-        let id = st.owner.get(hwnd).cloned().unwrap_or_default();
++    for i in 0..st.switch.len() {
+         let (x, y) = cell(i, st.switch.len(), cols);
+         let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
++        draw_tile(ui, i, r, None);
++    }
++}
++
++fn draw_tile(ui: &mut Ui, i: usize, r: smooth_core::Rect, display: Option<&str>) {
++    let (st, c) = (ui.st, ui.c);
++    let hwnd = &st.switch[i];
++        let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { return };
++        let id = st.owner.get(hwnd).cloned().unwrap_or_default();
+         let on = i == st.selected;
+         if on {
+             ui.out.ring = Some((r, 16.0));
+         }
+-        let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
++        let spoken = display.as_ref().map(|d| format!("{d} · {}", win.title));
++        let s = ui.spot(r, spoken.as_deref().unwrap_or(&win.title), 16.0, Act::Window(*hwnd));
+         s.role = Role::Radio(on);
+         s.glow = None;
+         let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
+@@ -80,9 +95,10 @@ pub fn draw(ui: &mut Ui) {
+             ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
+         }
+         ui.out.thumbs.push((*hwnd, shot));
+-    }
+ }
+
++include!("wing_switcher.rs");
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
 diff --git a/crates/shell/src/views/wing_pages.rs b/crates/shell/src/views/wing_pages.rs
 new file mode 100644
-index 0000000..fa192d4
+index 0000000..95a639d
 --- /dev/null
 +++ b/crates/shell/src/views/wing_pages.rs
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,75 @@
 +// In the Smooth settings view, reuse its native rows, keyboard focus and scroll container.
 +fn wing_rows(l: &mut List, group: u64) {
 +    use crate::wing_options::{catalog, draft, label};
@@ -340,14 +776,38 @@ index 0000000..fa192d4
 +                let parent = label(catalog()[d.parent(i).unwrap()]["label"].as_str().unwrap());
 +                format!("{}  ·  {}", parent, label("Enable first|먼저 켜세요"))
 +            };
-+            drop(l.row(title, &reason, 0.0));
++            let _ = l.row(title, &reason, 0.0);
 +        }
 +    }
 +    if group == 1 {
 +        if d.original[9] {
 +            l.button("RustyFiles",label("Search from the folder or Home|현재 폴더 또는 홈에서 검색합니다."),label("Open|열기"),Act::Wing("files",0));
 +        }
-+        l.button(label("Default apps|기본 앱"),"",label("Windows settings|Windows 설정"),Act::Url("ms-settings:defaultapps".into()));
++        if d.original[22] {
++            l.section(label("Windows file associations|Windows 파일 연결"));
++            let ieum = std::env::var_os("ProgramFiles")
++                .is_some_and(|dir| std::path::PathBuf::from(dir).join(r"IeumOffice\IeumOffice.exe").is_file());
++            l.button(label("Check Windows defaults|Windows 기본 앱 확인"),
++                label("Review remaining types and recheck after changes|남은 확장자만 모아서 확인하고 설정을 바꾸면 다시 검사합니다."),
++                label("Review|확인하기"), Act::Wing("defaults",0));
++            if ieum {
++                l.button(label("IeumOffice|이음오피스"),
++                    label("Documents, Markdown, PDF, spreadsheets, slides and pictures|한글 · 문서 · MD · PDF · 표 · 발표 · 사진"),
++                    label("Choose defaults|기본값 선택"),
++                    Act::Url("ms-settings:defaultapps?registeredAppMachine=IeumOffice".into()));
++            }
++            for (index, tool, title, extensions) in [
++                (12, "Wing%20Notepad", "Notepad|메모장", "TXT · LOG"),
++                (14, "Wing%20PhotoView", "PhotoView|사진 뷰어", "JPG · JPEG · PNG · BMP"),
++                (15, "Wing%20Media%20Player", "Media player|미디어 플레이어", "MP4 · MP3 · WAV"),
++            ] {
++                if d.original[index] && !(ieum && index == 14) {
++                    l.button(label(title), extensions, label("Choose defaults|기본값 선택"),
++                        Act::Url(format!("ms-settings:defaultapps?registeredAppUser={tool}")));
++                }
++            }
++        }
++        l.button(label("All default apps|기본 앱 전체"),"",label("Windows settings|Windows 설정"),Act::Url("ms-settings:defaultapps".into()));
 +    }
 +    if group == 2 {
 +        if d.original[18] { l.button(label("Save recording|녹화 저장"),"",label("Stop|녹화 중지"),Act::Wing("stop",0)); }
@@ -361,23 +821,273 @@ index 0000000..fa192d4
 +        l.note(label("If the taskbar is unavailable, run aw settings or aw rescue.|작업표시줄이 보이지 않으면 aw settings 또는 aw rescue를 실행하세요."));
 +    }
 +}
+diff --git a/crates/shell/src/views/wing_switcher.rs b/crates/shell/src/views/wing_switcher.rs
+new file mode 100644
+index 0000000..5a577c4
+--- /dev/null
++++ b/crates/shell/src/views/wing_switcher.rs
+@@ -0,0 +1,244 @@
++// A display owns one cyclic strip. Keep indices into State.switch so releasing
++// Alt, numeric shortcuts, filtering and clicking always address the same HWND.
++use smooth_core::config::SwitchLayout;
++use crate::wing::DisplayLabel;
++
++const GUTTER: f32 = 10.0;
++const CAPTION: f32 = 34.0;
++const EDGE: f32 = 27.0;
++
++struct Lane {
++    panel: DisplayLabel,
++    items: Vec<usize>,
++}
++struct Strips {
++    lanes: Vec<Lane>,
++    columns: bool,
++    limit: usize,
++    cell_w: f32,
++    cell_h: f32,
++    w: f32,
++    h: f32,
++}
++
++fn group(mut panels: Vec<DisplayLabel>, homes: &[isize], mode: SwitchLayout) -> (bool, Vec<Lane>) {
++    let span = |f: fn(&DisplayLabel) -> i32| {
++        let it = panels.iter().map(f);
++        it.clone().max().unwrap_or(0) - it.min().unwrap_or(0)
++    };
++    let columns = match mode {
++        SwitchLayout::Auto => span(|p| p.x + p.w / 2) > span(|p| p.y + p.h / 2),
++        SwitchLayout::SideBySide => true,
++        SwitchLayout::Stacked => false,
++    };
++    panels.sort_by_key(|p| if columns { (p.x, p.y) } else { (p.y, p.x) });
++    let lanes = panels.into_iter().map(|panel| {
++        let items = homes.iter().enumerate().filter_map(|(i, h)| (*h == panel.handle).then_some(i)).collect();
++        Lane { panel, items }
++    }).collect();
++    (columns, lanes)
++}
++
++fn strips(st: &State, ctx: Ctx) -> Option<Strips> {
++    let (panels, homes) = crate::wing::membership(st)?;
++    let (columns, lanes) = group(panels, &homes, st.cfg.bar.switch_layout);
++    Some(Strips::fit(columns, lanes, ctx, !st.draft(Field::Filter).is_empty()))
++}
++
++fn shift(i: usize, by: isize, n: usize) -> usize {
++    (i as isize + by).rem_euclid(n.max(1) as isize) as usize
++}
++
++impl Strips {
++    fn fit(columns: bool, lanes: Vec<Lane>, ctx: Ctx, filter: bool) -> Self {
++        let n = lanes.len() as f32;
++        let longest = lanes.iter().map(|l| l.items.len()).max().unwrap_or(1).max(1);
++        let gaps = GUTTER * (n - 1.0);
++        let max_w = (ctx.w * 0.89 - 2.0 * PAD).max(100.0);
++        let max_h = (ctx.h * 0.82 - 2.0 * PAD - if filter { 40.0 } else { 0.0 }).max(100.0);
++        let (limit, cell_w, cell_h, w, h) = if columns {
++            let room = (max_h - CAPTION - 2.0 * EDGE - 8.0).max(64.0);
++            let count = ((room / 152.0).floor() as usize).max(1).min(longest);
++            let cw = ((max_w - gaps) / n - 16.0).clamp(72.0, 332.0);
++            let ch = (room / count as f32).min(cw / 1.6 + HEAD);
++            (count, cw, ch, cw + 16.0, CAPTION + 2.0 * EDGE + ch * count as f32 + 8.0)
++        } else {
++            let room = (max_w - 2.0 * EDGE - 12.0).max(72.0);
++            let count = ((room / 238.0).floor() as usize).max(1).min(longest);
++            let ch = ((max_h - gaps) / n - CAPTION - 8.0).clamp(64.0, 216.0);
++            let cw = (room / count as f32).min(((ch - HEAD) * 1.65).clamp(128.0, 308.0));
++            (count, cw, ch.min(cw / 1.6 + HEAD), (cw * count as f32 + 2.0 * EDGE + 12.0).max(300.0).min(max_w), CAPTION + ch.min(cw / 1.6 + HEAD) + 8.0)
++        };
++        Self { lanes, columns, limit, cell_w, cell_h, w, h }
++    }
++
++    fn dimensions(&self) -> (f32, f32) {
++        let n = self.lanes.len() as f32;
++        let gaps = GUTTER * (n - 1.0);
++        if self.columns { (self.w * n + gaps, self.h) } else { (self.w, self.h * n + gaps) }
++    }
++
++    fn start(&self, lane: &Lane, st: &State) -> usize {
++        let len = lane.items.len();
++        if len <= self.limit { return 0; }
++        let first = st.switch_offsets.get(&lane.panel.handle).copied().unwrap_or(0) % len;
++        if let Some(pos) = lane.items.iter().position(|i| *i == st.selected) {
++            if (pos + len - first) % len >= self.limit {
++                return pos.saturating_sub(self.limit - 1);
++            }
++        }
++        first
++    }
++
++    fn draw(&self, ui: &mut Ui, area: smooth_core::Rect) {
++        let (width, height) = self.dimensions();
++        let x = area.cx() - width / 2.0;
++        let y = area.cy() - height / 2.0;
++        let ko = smooth_core::i18n::language_code() == "ko";
++        for (i, lane) in self.lanes.iter().enumerate() {
++            let (dx, dy) = if self.columns { (i as f32 * (self.w + GUTTER), 0.0) }
++                else { (0.0, i as f32 * (self.h + GUTTER)) };
++            let r = rect(x + dx, y + dy, self.w, self.h);
++            let tone = if i % 2 == 0 { ui.c.accent } else { ui.c.good };
++            let active = lane.items.contains(&ui.st.selected);
++            ui.p.fill(r, 16.0, ui.c.card.mix(tone, if active { 0.13 } else { 0.065 }));
++            ui.p.stroke(r.inset(0.5, 0.5), 15.5, if active { 1.5 } else { 1.0 },
++                tone.mix(ui.c.card, if active { 0.28 } else { 0.64 }));
++            let total = lane.items.len();
++            let visible = total.min(self.limit);
++            let first = self.start(lane, ui.st);
++            let text = if ko { format!("{}    ·    창 {}개", lane.panel.text, total) }
++                else { format!("{}    ·    {}", lane.panel.text, total) };
++            ui.p.fill(rect(r.x + 15.0, r.y + 13.0, 8.0, 8.0), 4.0, tone);
++            ui.text(&text, rect(r.x + 31.0, r.y + 4.0, r.w - 51.0, 26.0), 13.0, 600, ui.c.text);
++            let content = rect(r.x, r.y + CAPTION, r.w, r.h - CAPTION - 8.0);
++            if total == 0 {
++                ui.center(if ko { "열린 창 없음" } else { "No windows" }, content, 12.0, 400, ui.c.dim);
++                continue;
++            }
++            if total > visible {
++                for by in [-1isize, 1] {
++                    let (edge, glyph) = if self.columns {
++                        (rect(content.x + 6.0, if by < 0 {content.y} else {content.bottom() - EDGE}, content.w - 12.0, EDGE),
++                            if by < 0 {"↑"} else {"↓"})
++                    } else {
++                        (rect(if by < 0 {r.x + 4.0} else {r.right() - 4.0 - EDGE}, content.y, EDGE, content.h),
++                            if by < 0 {"←"} else {"→"})
++                    };
++                    let label = format!("{} {glyph}", lane.panel.text);
++                    ui.spot(edge, &label, 9.0, Act::SwitchEdge(lane.panel.handle, by));
++                    ui.center(glyph, edge, 17.0, 600, ui.c.text);
++                }
++            }
++            for slot in 0..visible {
++                let delta = slot as f32 - (visible as f32 - 1.0) / 2.0;
++                let cx = content.cx() + if self.columns { 0.0 } else { delta * self.cell_w };
++                let cy = content.cy() + if self.columns { delta * self.cell_h } else { 0.0 };
++                let rect = rect(cx - self.cell_w / 2.0, cy - self.cell_h / 2.0, self.cell_w, self.cell_h).inset(4.0, 4.0);
++                draw_tile(ui, lane.items[(first + slot) % total], rect, Some(&lane.panel.text));
++            }
++        }
++    }
++}
++
++pub fn order(st: &mut State, ctx: Ctx) {
++    let Some(layout) = strips(st, ctx) else { return };
++    let selected = st.switch.get(st.selected).copied();
++    let ordered = layout.lanes.iter().flat_map(|l| l.items.iter().map(|&i| st.switch[i])).collect();
++    st.switch = ordered;
++    st.selected = st.switch.iter().position(|h| Some(*h) == selected).unwrap_or(0);
++}
++
++pub fn scroll(st: &mut State, ctx: Ctx, handle: isize, by: isize) -> bool {
++    let Some(view) = strips(st, ctx) else { return false };
++    scroll_lane(st, &view, handle, by)
++}
++
++fn scroll_lane(st: &mut State, view: &Strips, handle: isize, by: isize) -> bool {
++    let Some(lane) = view.lanes.iter().find(|l| l.panel.handle == handle) else { return false };
++    let count = lane.items.len();
++    if count <= view.limit { return false; }
++    let next = shift(view.start(lane, st), by, count);
++    st.switch_offsets.insert(handle, next);
++    st.selected = lane.items[if by > 0 { (next + view.limit - 1) % count } else { next }];
++    true
++}
++
++pub fn arrow(st: &mut State, ctx: Ctx, horizontal: bool, by: isize) -> bool {
++    let Some(view) = strips(st, ctx) else { return false };
++    let Some((index, pos)) = view.lanes.iter().enumerate().find_map(|(i, l)|
++        l.items.iter().position(|x| *x == st.selected).map(|p| (i, p))) else { return false };
++    let lane = &view.lanes[index];
++    let first = view.start(lane, st);
++    let slot = (pos + lane.items.len() - first) % lane.items.len();
++    if horizontal != view.columns {
++        let next = shift(pos, by, lane.items.len());
++        if lane.items.len() > view.limit && ((by > 0 && slot + 1 >= view.limit) || (by < 0 && slot == 0)) {
++            st.switch_offsets.insert(lane.panel.handle, shift(first, by, lane.items.len()));
++        }
++        st.selected = lane.items[next];
++    } else {
++        for step in 1..view.lanes.len() {
++            let target = &view.lanes[shift(index, by * step as isize, view.lanes.len())];
++            if !target.items.is_empty() {
++                let p = (view.start(target, st) + slot.min(target.items.len() - 1)) % target.items.len();
++                st.selected = target.items[p];
++                break;
++            }
++        }
++    }
++    true
++}
++
++
++#[cfg(test)]
++mod wing_strips {
++    use super::*;
++
++    fn panel(handle: isize, x: i32, y: i32) -> DisplayLabel {
++        DisplayLabel { handle, name: format!("DISPLAY{handle}"), text: format!("화면 {handle}"),
++            x, y, w: 3440, h: 1440 }
++    }
++
++    #[test]
++    fn wing_groups_by_real_position_and_preserves_recency_within_each_strip() {
++        let (columns, lanes) = group(vec![panel(2, 0, 1440), panel(1, 0, 0)], &[2, 1, 1, 2, 1], SwitchLayout::Auto);
++        assert!(!columns);
++        assert_eq!(lanes[0].panel.handle, 1);
++        assert_eq!(lanes[0].items, [1, 2, 4]);
++        assert_eq!(lanes[1].items, [0, 3]);
++        let (columns, lanes) = group(vec![panel(1, 0, 0), panel(2, -3440, 30)], &[1, 2, 1], SwitchLayout::Auto);
++        assert!(columns);
++        assert_eq!(lanes[0].panel.handle, 2);
++        assert_eq!(lanes[0].items, [1]);
++        assert_eq!(lanes[1].items, [0, 2]);
++    }
++
++    #[test]
++    fn wing_overflow_wraps_without_moving_the_other_display() {
++        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "ko", accent: None };
++        let mut st = State::new(Default::default(), look);
++        let homes: Vec<_> = (0..50).map(|i| 1 + (i % 2) as isize).collect();
++        let ctx = Ctx { apps: 0, monitor: 1, w: 2293.0, h: 960.0 };
++        for mode in [SwitchLayout::Stacked, SwitchLayout::SideBySide] {
++            let (columns, lanes) = group(vec![panel(1, 0, 0), panel(2, 0, 1440)], &homes, mode);
++            assert_eq!(columns, mode == SwitchLayout::SideBySide);
++            let view = Strips::fit(columns, lanes, ctx, true);
++            let (w, h) = view.dimensions();
++            assert!(w + 2.0 * PAD <= ctx.w && h + 2.0 * PAD + 40.0 <= ctx.h);
++            assert!(view.limit >= 2 && view.limit < 25);
++            st.switch_offsets.clear();
++            st.selected = 0;
++            for i in 1..=25 {
++                assert!(scroll_lane(&mut st, &view, 1, 1));
++                assert_eq!(st.switch_offsets[&1], i % 25);
++                assert_eq!(st.selected % 2, 0);
++                assert_eq!(view.start(&view.lanes[1], &st), 0);
++            }
++            assert!(scroll_lane(&mut st, &view, 2, -1));
++            assert_eq!(st.switch_offsets[&2], 24);
++            assert_eq!(st.selected, 49);
++            assert_eq!(st.switch_offsets[&1], 0);
++        }
++    }
++}
 diff --git a/crates/shell/src/wing-features.json b/crates/shell/src/wing-features.json
 new file mode 100644
-index 0000000..cc37821
+index 0000000..1cbc851
 --- /dev/null
 +++ b/crates/shell/src/wing-features.json
 @@ -0,0 +1,26 @@
 +[
 +  {"key":"bar","group":0,"label":"Smooth taskbar|Smooth 작업표시줄","detail":"Hide the Windows bar while Smooth is running.|사용 중에만 Windows 작업표시줄을 숨깁니다.","needs":"","stacked":false},
 +  {"key":"menu","group":0,"label":"Start menu|시작 메뉴","detail":"Windows key|Windows 키","needs":"bar","stacked":false},
-+  {"key":"switcher","group":0,"label":"Alt+Tab switcher|Alt+Tab 창 전환","detail":"|","needs":"bar","stacked":false},
-+  {"key":"wm","group":0,"label":"LeopardWM window layout|LeopardWM 창 배치","detail":"Uses the current monitor layout.|모니터 위치에 맞춰 전환 방식을 고릅니다.","needs":"","stacked":false},
++  {"key":"switcher","group":0,"label":"Alt+Tab switcher|Alt+Tab 창 전환","detail":"Display number and direction|모니터 번호와 방향 표시","needs":"bar","stacked":false},
++  {"key":"wm","group":0,"label":"LeopardWM window layout|LeopardWM 창 배치","detail":"Win + F keeps the bar. Maximize hides it.|Win + F는 바 유지, 최대화 버튼은 바 숨김","needs":"","stacked":false},
 +  {"key":"horizontal","group":0,"label":"Horizontal navigation|좌우 순환","detail":"Win + ← / →|Win + ← / →","needs":"wm","stacked":false},
 +  {"key":"vertical","group":0,"label":"Swap stacked workspaces|상하 화면 교환","detail":"Win + ↑ / ↓|Win + ↑ / ↓","needs":"wm","stacked":true},
 +  {"key":"wheel","group":0,"label":"Swap with the mouse wheel|휠로 화면 교환","detail":"Win + wheel|Win + 휠","needs":"wm","stacked":true},
 +  {"key":"overview","group":0,"label":"Overview and pause|전체 보기와 일시 정지","detail":"Ctrl + Alt + Space / P|Ctrl + Alt + Space / P","needs":"wm","stacked":false},
 +  {"key":"key_rescue","group":0,"label":"Emergency shortcut|긴급 복구 단축키","detail":"Win + Ctrl + Esc|Win + Ctrl + Esc","needs":"wm","stacked":false},
-+  {"key":"files","group":1,"label":"RustyFiles file manager|RustyFiles 탐색기","detail":"|","needs":"","stacked":false},
++  {"key":"files","group":1,"label":"RustyFiles file manager|RustyFiles 탐색기","detail":"Use for pinned Explorer and opening folders.|고정된 탐색기 아이콘과 폴더 열기에 사용합니다.","needs":"","stacked":false},
 +  {"key":"key_files","group":1,"label":"Open file manager|탐색기 단축키","detail":"Win + E|Win + E","needs":"files","stacked":false},
 +  {"key":"name_index","group":1,"label":"Built-in filename index|내장 파일명 색인","detail":"Search in RustyFiles. Try  report !draft ext:pdf|탐색기 안에서 검색합니다. 예시  회의 !초안 ext:pdf","needs":"files","stacked":false},
 +  {"key":"note","group":1,"label":"WinRust Notepad|WinRust 메모장","detail":"|","needs":"","stacked":false},
@@ -390,32 +1100,141 @@ index 0000000..cc37821
 +  {"key":"key_record","group":2,"label":"Recording shortcut|녹화 단축키","detail":"Win + Shift + R|Win + Shift + R","needs":"record","stacked":false},
 +  {"key":"argus","group":2,"label":"Argus monitor|Argus 자원 관리","detail":"Starts on demand.|필요할 때만 실행합니다.","needs":"","stacked":false},
 +  {"key":"key_monitor","group":2,"label":"Monitor shortcut|자원 관리 단축키","detail":"Ctrl + Shift + Esc|Ctrl + Shift + Esc","needs":"argus","stacked":false},
-+  {"key":"associations","group":1,"label":"Register as default app choices|기본 앱 후보에 등록","detail":"Choose file types in Windows Settings.|연결할 확장자는 Windows 설정에서 선택합니다.","needs":"","stacked":false},
++  {"key":"associations","group":1,"label":"Folder and file associations|폴더와 파일 연결","detail":"When enabled, Notepad opens TXT and LOG. IeumOffice opens Markdown and supported documents.|메모장을 켜면 TXT와 LOG가 메모장으로 열립니다. MD와 지원 문서는 이음오피스로 열립니다.","needs":"","stacked":false,"ieumOffice":{"extensions":["docx","odt","xlsx","xlsm","xls","csv","tsv","ods","pptx","pdf","md","markdown","txt","json","html","htm","xmind","hwp","hwpx","epub","drawio","dio","vsdx","whiteboard","voicenote","excalidraw","png","jpg","jpeg","webp","gif","bmp","mm","twd","doc","dot","ppt"],"doubleExtensions":["drawio.svg","drawio.png","excalidraw.svg","excalidraw.png"]}},
 +  {"key":"login","group":3,"label":"Start at sign-in|로그인 시 시작","detail":"|","needs":"","stacked":false}
 +]
 diff --git a/crates/shell/src/wing.rs b/crates/shell/src/wing.rs
 new file mode 100644
-index 0000000..a14168a
+index 0000000..79c3b3f
 --- /dev/null
 +++ b/crates/shell/src/wing.rs
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,179 @@
 +//! Smooth owns the bar. A complete LeopardWM snapshot replaces the previous view atomically.
 +use serde_json::Value;
 +use std::{collections::{HashMap,HashSet}, fs::OpenOptions, io::{BufRead,BufReader,Read,Write}, os::windows::fs::OpenOptionsExt, sync::RwLock, time::Duration};
 +
-+static HIDDEN:RwLock<Option<HashSet<u64>>> = RwLock::new(None);
-+pub fn with_hidden(f:impl FnOnce(&HashSet<u64>)){
-+    if let Ok(g)=HIDDEN.read(){if let Some(h)=g.as_ref(){f(h)}}
++#[derive(Default, PartialEq)]
++struct Snapshot {
++    hidden: HashSet<u64>,
++    homes: HashMap<u64, String>,
 +}
-+fn update(set:Option<HashSet<u64>>,wake:&impl Fn()){
-+    if let Ok(mut g)=HIDDEN.write(){
-+        if *g!=set{*g=set;drop(g);wake();}
++static SNAPSHOT: RwLock<Option<Snapshot>> = RwLock::new(None);
++pub fn with_hidden(f: impl FnOnce(&HashSet<u64>)) {
++    if let Ok(g) = SNAPSHOT.read() {
++        if let Some(v) = g.as_ref() { f(&v.hidden); }
 +    }
 +}
++fn update(set: Option<Snapshot>, wake: &impl Fn()) {
++    if let Ok(mut g) = SNAPSHOT.write() {
++        if *g != set { *g = set; drop(g); wake(); }
++    }
++}
++
++#[derive(Clone)]
++pub(crate) struct DisplayLabel {
++    pub handle: isize, pub(crate) name: String, pub text: String,
++    pub x: i32, pub y: i32, pub w: i32, pub h: i32,
++}
++static DISPLAYS: RwLock<Vec<DisplayLabel>> = RwLock::new(Vec::new());
++
++fn labels(monitors: &[smooth_platform::util::Monitor], ko: bool) -> Vec<DisplayLabel> {
++    if monitors.len() < 2 { return vec![]; }
++    monitors.iter().enumerate().map(|(i, m)| {
++        let n = m.name.rsplit("DISPLAY").next().and_then(|s| s.parse::<usize>().ok()).unwrap_or(i + 1);
++        let dir = if monitors.len() == 2 {
++            let other = &monitors[1 - i];
++            if m.y + m.h <= other.y { "↑ " }
++            else if other.y + other.h <= m.y { "↓ " }
++            else if m.x + m.w <= other.x { "← " }
++            else if other.x + other.w <= m.x { "→ " }
++            else { "" }
++        } else { "" };
++        let unit = if ko { "화면" } else { "Display" };
++        DisplayLabel { handle: m.id, name: m.name.clone(), text: format!("{dir}{unit} {n}"),
++            x: m.x, y: m.y, w: m.w, h: m.h }
++    }).collect()
++}
++
++pub fn set_displays(monitors: &[smooth_platform::util::Monitor]) {
++    if std::env::var_os("WING_PROFILE").is_none() { return; }
++    if let Ok(mut g) = DISPLAYS.write() {
++        *g = labels(monitors, smooth_core::i18n::language_code() == "ko");
++    }
++}
++
++fn resolve<'a>(displays: &'a [DisplayLabel], home: Option<&str>, physical: isize) -> Option<&'a DisplayLabel> {
++    home.and_then(|name| displays.iter().find(|m| m.name.eq_ignore_ascii_case(name)))
++        .or_else(|| displays.iter().find(|m| m.handle == physical))
++}
++
++/// Resolve a whole switch in one read so a monitor exchange cannot split a group.
++pub(crate) fn membership(st: &crate::state::State) -> Option<(Vec<DisplayLabel>, Vec<isize>)> {
++    let panels = DISPLAYS.read().ok()?;
++    if panels.len() < 2 { return None; }
++    let snapshot = SNAPSHOT.read().ok()?;
++    let physical: HashMap<_, _> = st.wins.iter().map(|w| (w.hwnd, w.monitor)).collect();
++    let homes = st.switch.iter().map(|hwnd| {
++        let home = snapshot.as_ref().and_then(|v| v.homes.get(&(*hwnd as u64)));
++        let monitor = physical.get(hwnd).copied().unwrap_or(st.main);
++        resolve(&panels, home.map(String::as_str), monitor)
++            .or_else(|| panels.iter().find(|p| p.handle == st.main))
++            .unwrap_or(&panels[0]).handle
++    }).collect();
++    Some((panels.clone(), homes))
++}
++
++#[test]
++fn wing_labels_follow_logical_display_even_for_parked_windows() {
++    let monitor = |id, y| smooth_platform::util::Monitor {
++        id, name: format!(r"\\.\DISPLAY{id}"), x: 0, y, w: 3440, h: 1440,
++        scale: 1.5, primary: id == 2,
++    };
++    let panels = [monitor(2, 1440), monitor(1, 0)];
++    let list = labels(&panels, true);
++    assert_eq!(resolve(&list, Some(r"\\.\DISPLAY1"), 2).map(|d| d.text.as_str()), Some("↑ 화면 1"));
++    assert_eq!(resolve(&list, None, 2).map(|d| d.text.as_str()), Some("↓ 화면 2"));
++    assert!(labels(&panels[..1], true).is_empty());
++}
++// A command uses its own connection, separate from the subscription stream.
++// A single worker coalesces rapid selections without blocking Smooth's UI.
++type Selection = (isize, u32, std::time::Instant);
++static SELECT: std::sync::OnceLock<std::sync::mpsc::Sender<Selection>> = std::sync::OnceLock::new();
++
++fn start_selection_worker(name: String) {
++    let (tx, rx) = std::sync::mpsc::channel::<Selection>();
++    if SELECT.set(tx).is_err() { return; }
++    std::thread::spawn(move || {
++        while let Ok(first) = rx.recv() {
++            let (hwnd, pid, at) = rx.try_iter().last().unwrap_or(first);
++            if at.elapsed() > Duration::from_millis(500) { continue; }
++            let _ = request_tile(&name, hwnd, pid);
++        }
++    });
++}
++
++fn request_tile(name: &str, hwnd: isize, pid: u32) -> Option<()> {
++    let mut pipe = OpenOptions::new().read(true).write(true).security_qos_flags(0x10000).open(name).ok()?;
++    let command = serde_json::json!({"type":"wing_activate","hwnd":hwnd as u64,"process_id":pid});
++    writeln!(pipe, "{command}").ok()?;
++    let mut reply = String::new();
++    BufReader::new(pipe).take(4096).read_line(&mut reply).ok()?;
++    (serde_json::from_str::<Value>(&reply).ok()?["status"] == "ok").then_some(())
++}
++
++pub fn activate_selected(hwnd: isize, pid: u32) {
++    // Preserve native activation for dialogs, minimized windows and unmanaged
++    // apps. A cloaked tile also needs its owning workspace to reveal it.
++    smooth_platform::wins::activate(hwnd);
++    if let Some(tx) = SELECT.get() {
++        let _ = tx.send((hwnd, pid, std::time::Instant::now()));
++    }
++}
++
 +pub fn subscribe(wake:impl Fn()+Send+'static) {
 +    let Ok(scope)=std::env::var("LEOPARDWM_PIPE_SCOPE") else{return};
 +    if !matches!(std::env::var("WING_WM").as_deref(),Ok("1")) || scope.is_empty() || !scope.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'){return}
 +    let name=format!(r"\\.\pipe\leopardwm_{}",scope.to_ascii_lowercase());
++    start_selection_worker(name.clone());
 +    std::thread::spawn(move||loop{
 +        let _=follow(&name,&wake);
 +        update(None,&wake);
@@ -460,7 +1279,8 @@ index 0000000..a14168a
 +            "workspace_snapshot_end"=>{
 +                if pending?!=obj["revision"].as_u64()?{return None}
 +                let hidden=windows.iter().filter(|(mon,index,_)|active.get(mon).is_some_and(|v|v!=index)).map(|x|x.2).collect();
-+                update(Some(hidden),wake);last=pending.take();
++                let homes=windows.drain(..).map(|(device,_,hwnd)|(hwnd,device)).collect();
++                update(Some(Snapshot { hidden, homes }),wake);last=pending.take();
 +            }
 +            "focused_window_changed"=>wake(),
 +            "workspace_snapshot_error"=>return None,
@@ -470,10 +1290,10 @@ index 0000000..a14168a
 +}
 diff --git a/crates/shell/src/wing_options.rs b/crates/shell/src/wing_options.rs
 new file mode 100644
-index 0000000..7d17a41
+index 0000000..4375443
 --- /dev/null
 +++ b/crates/shell/src/wing_options.rs
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,148 @@
 +//! Native Smooth settings. Keep an edit in memory until the user applies or discards it.
 +use serde_json::Value;
 +use std::os::windows::process::CommandExt;
@@ -525,6 +1345,59 @@ index 0000000..7d17a41
 +pub fn installed(key: &str) -> bool {
 +    available() && catalog().iter().position(|x| x["key"] == key).is_some_and(|i| draft().original[i])
 +}
++/// Resolve only known Windows applications or trusted system executables.
++/// Never replace a document shortcut or a program by its display name.
++fn replacement(id: &str) -> Option<(&'static str, &'static str)> {
++    let key = id.to_ascii_lowercase().replace('/', "\\");
++    let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_ascii_lowercase();
++    let file = key.strip_prefix(&format!("{system}\\")).unwrap_or(&key);
++    match file {
++        "microsoft.windows.explorer" | "explorer.exe" => Some(("files","files")),
++        "microsoft.windowsnotepad_8wekyb3d8bbwe!app" | "notepad.exe" | r"system32\notepad.exe" => Some(("note","note")),
++        "microsoft.windowscalculator_8wekyb3d8bbwe!app" | "calc.exe" | r"system32\calc.exe" => Some(("calc","calc")),
++        "microsoft.windows.photos_8wekyb3d8bbwe!app" => Some(("photo","photo")),
++        "microsoft.zunemusic_8wekyb3d8bbwe!microsoft.zunemusic" | "microsoft.zunevideo_8wekyb3d8bbwe!microsoft.zunevideo" | "wmplayer.exe" => Some(("media","media")),
++        "microsoft.screensketch_8wekyb3d8bbwe!app" | "snippingtool.exe" | r"system32\snippingtool.exe" => Some(("shot","shot")),
++        r"system32\taskmgr.exe" | "taskmgr.exe" | "microsoft.windows.taskmanager" => Some(("argus","monitor")),
++        _ => None,
++    }
++}
++
++pub fn launch_for(st: &crate::state::State, id: &str) -> Option<&'static str> {
++    if !available() { return None; }
++    let direct = replacement(id);
++    let app = st.app(id);
++    let matched = direct.or_else(|| app.and_then(|a| replacement(&a.target))).or_else(|| {
++        let link = st.shortcuts.iter().find(|s| s.file.eq_ignore_ascii_case(id) || s.id.eq_ignore_ascii_case(id))?;
++        replacement(&link.program).or_else(|| replacement(&link.id))
++    }).or_else(|| {
++        // Imported Windows taskbar pins can outlive their source .lnk.
++        let pinned = std::path::PathBuf::from(std::env::var_os("APPDATA")?)
++            .join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\File Explorer.lnk");
++        id.eq_ignore_ascii_case(&pinned.to_string_lossy()).then_some(("files","files"))
++    });
++    let (key, action) = matched?;
++    installed(key).then_some(action)
++}
++
++#[test]
++fn wing_routes_windows_identities_but_leaves_other_programs_alone() {
++    for (id, action) in [
++        ("Microsoft.Windows.Explorer","files"),
++        (r"C:\Windows\System32\Taskmgr.exe","monitor"),
++        ("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App","note"),
++        ("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App","calc"),
++        ("Microsoft.Windows.Photos_8wekyb3d8bbwe!App","photo"),
++        ("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic","media"),
++        ("Microsoft.ScreenSketch_8wekyb3d8bbwe!App","shot"),
++    ] {
++        assert_eq!(replacement(id).unwrap().1,action);
++    }
++    for id in [r"D:\My Apps\notepad.exe",r"D:\Work\File Explorer.lnk","My Photos","ms-settings:defaultapps"] {
++        assert!(replacement(id).is_none());
++    }
++}
++
 +pub fn act(command: &str, index: usize) -> std::io::Result<()> {
 +    use std::io::{Error,ErrorKind};
 +    let invalid = || Error::new(ErrorKind::InvalidInput,"Invalid Wing command");
@@ -536,7 +1409,7 @@ index 0000000..7d17a41
 +            return Ok(());
 +        }
 +        "undo" => { state.selected = state.original.clone(); return Ok(()); }
-+        "apply" | "files" | "monitor" | "off" | "rescue" | "shot" | "record" | "stop" => {}
++        "apply" | "defaults" | "files" | "note" | "photo" | "media" | "calc" | "monitor" | "off" | "rescue" | "shot" | "record" | "stop" => {}
 +        _ => return Err(invalid()),
 +    }
 +    let path = std::env::current_exe()?;

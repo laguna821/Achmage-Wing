@@ -1,0 +1,204 @@
+# Optional, per-user Vicinae integration. Only suppress built-ins for which
+# there is an owned, working replacement. Voice and ordinary search differ.
+function Get-WingRoutes {
+  @(
+    @{key='files';cmd='files';app='Wing Files';name='파일 탐색기 · RustyFiles';alias='explorer';ico='files\rustyfiles.exe';ids=@('win32:aumid:microsoft.windows.explorer');voice=@('탐색기','파일탐색기','윈도우탐색기','fileexplorer','explorer','아틀라스')}
+    @{key='note';cmd='note';app='Wing Notepad';name='메모장 · Wing Notepad';alias='notepad';ico='apps\wintools.exe';ids=@('uwp:microsoft.windowsnotepad_8wekyb3d8bbwe!app');voice=@('메모장','notepad')}
+    @{key='calc';cmd='calc';app='Wing Calculator';name='계산기 · Wing Calculator';alias='calc';ico='apps\wintools.exe';ids=@('uwp:microsoft.windowscalculator_8wekyb3d8bbwe!app');voice=@('계산기','calculator','calc')}
+    @{key='photo';cmd='photo';app='Wing PhotoView';name='사진 · Wing PhotoView';alias='photos';ico='apps\photoview.exe';ids=@('uwp:microsoft.windows.photos_8wekyb3d8bbwe!app');voice=@('사진','사진뷰어','photos')}
+    @{key='media';cmd='media';app='Wing Media Player';name='미디어 플레이어 · Wing Media Player';alias='wmplayer';ico='apps\wintools.exe';ids=@('uwp:microsoft.zunemusic_8wekyb3d8bbwe!microsoft.zunemusic','uwp:microsoft.zunevideo_8wekyb3d8bbwe!microsoft.zunevideo','win32:aumid:microsoft.windows.mediaplayer32');voice=@('미디어플레이어','mediaplayer','영화및tv','wmplayer')}
+    @{key='shot';cmd='shot';app='Wing Capture';name='캡처 도구 · Wing Capture';alias='snippingtool';ico='capture\wing-capture.exe';ids=@('uwp:microsoft.screensketch_8wekyb3d8bbwe!app');voice=@('캡처','캡처도구','스크린샷','snippingtool')}
+    @{key='argus';cmd='monitor';app='Wing Argus';name='작업 관리자 · Argus';alias='taskmgr';ico='apps\Argus.exe';ids=@(('win32:'+$env:SystemRoot.ToLowerInvariant()+'\system32\taskmgr.exe /7'));voice=@('작업관리자','작업관리','taskmanager','taskmgr')}
+  )
+}
+function Get-VicinaeFiles {
+  $programs=[Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)
+  $v=Join-Path $env:LOCALAPPDATA 'Programs\Vicinae'
+  @{
+    links=(Join-Path $programs 'Achmage Wing')
+    explorer=(Join-Path $programs 'File Explorer.lnk')
+    config=(Join-Path $env:LOCALAPPDATA 'vicinae\config\settings.json')
+    voice=(Join-Path $v 'Achmage\apps.json')
+    installed=(Test-Path -LiteralPath "$v\bin\vicinae-server.exe" -PathType Leaf)
+    receipt=(Join-Path $HomeDir 'vicinae-owner.json')
+  }
+}
+function Get-WingEntry($route){Join-Path $Root ('launchers\'+$route.app+'.exe')}
+function Test-WingLink($wsh,$path,$route){
+  if(!(Test-Path -LiteralPath $path -PathType Leaf)){return $false}
+  if([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint){return $false}
+  $l=$wsh.CreateShortcut($path)
+  return ($l.Description -ceq 'Achmage Wing' -and (
+    ($l.TargetPath -eq (Get-WingEntry $route) -and !$l.Arguments) -or
+    ($l.TargetPath -eq $Bar -and $l.Arguments -ceq ('--wing '+$route.cmd))))
+}
+function New-WingLink($wsh,$path,$route){
+  $exe=Get-WingEntry $route
+  if(!(Test-Path -LiteralPath $exe -PathType Leaf)){return $false}
+  if(Test-Path -LiteralPath $path){
+    if(!(Test-WingLink $wsh $path $route)){return $false}
+    if($wsh.CreateShortcut($path).TargetPath -eq $exe){return $true}
+  }
+  if(!(Test-Path -LiteralPath $path) -or (Test-WingLink $wsh $path $route)){
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+    $l=$wsh.CreateShortcut($path)
+    $l.TargetPath=$exe
+    $l.Arguments=''
+    $l.Description='Achmage Wing'
+    $l.WorkingDirectory=$Root
+    $l.IconLocation=(Join-Path $Root $route.ico)+',0'
+    $l.Save()
+  }
+  Test-WingLink $wsh $path $route
+}
+# Keep the original JSONC, including comments outside the applications list.
+# The receipt records only owned entries. No launcher history or database is read.
+function Get-WingVicinaeConfig([string]$text) {
+  $o=[Text.Json.JsonDocumentOptions]::new()
+  $o.CommentHandling=[Text.Json.JsonCommentHandling]::Skip
+  $o.AllowTrailingCommas=$true
+  $doc=[Text.Json.JsonDocument]::Parse($text,$o)
+  try{
+    $section=$doc.RootElement
+    foreach($key in 'providers','applications','entrypoints'){
+      $next=[Text.Json.JsonElement]::new()
+      if(!$section.TryGetProperty($key,[ref]$next)){break}
+      if($next.ValueKind -ne 'Object'){throw "Unexpected Vicinae $key"}
+      $section=$next
+    }
+    $raw=$section.GetRawText()
+    [pscustomobject]@{Raw=$raw;Members=($raw|ConvertFrom-Json -AsHashtable -DateKind String)}
+  }finally{$doc.Dispose()}
+}
+function Set-WingVicinaeConfig([string]$text,$changes,$record){
+  $doc=Get-WingVicinaeConfig $text
+  $all=$text|ConvertFrom-Json -AsHashtable -DateKind String
+  $missing=@()
+  foreach($item in 'providers','applications','entrypoints'){
+    if(!$all.Contains($item)){$missing+=$item;$all=@{}}
+    else{$all=$all[$item]}
+  }
+  $entries=if($missing.Count){[ordered]@{}}else{$doc.Members}
+  Sync-WingValues $entries $changes $record.entries $true
+  if(!$entries.Count -and $record.insert){
+    $at=$text.IndexOf([string]$record.insert,[StringComparison]::Ordinal)
+    if($at -ge 0){return $text.Remove($at,$record.insert.Length)}
+  }
+  if($missing.Count){
+    if(!$entries.Count){return $text}
+    $wrapped=$entries
+    for($i=$missing.Count-1;$i -ge 0;$i--){$wrapped=@{($missing[$i])=$wrapped}}
+    $json=ConvertTo-Json -InputObject $wrapped -Depth 50 -Compress
+    $prefix=$json.Substring(1,$json.Length-2)
+    if($doc.Members.Count){$prefix+=','}
+    $replacement='{'+$prefix+$doc.Raw.Substring(1)
+    $record.insert=$prefix
+  }else{
+    if($doc.Raw -match '(?m)^\s*(//|/\*)'){throw 'Vicinae entrypoints contain custom comments. Preserved.'}
+    $replacement=ConvertTo-Json -InputObject $entries -Depth 50 -Compress
+    if($record.insert -and $record.insert.Contains($doc.Raw)){$record.insert=$record.insert.Replace($doc.Raw,$replacement)}
+  }
+  $at=$text.IndexOf($doc.Raw,[StringComparison]::Ordinal)
+  if($at -lt 0 -or $at -ne $text.LastIndexOf($doc.Raw,[StringComparison]::Ordinal)){throw 'Ambiguous Vicinae provider object'}
+  $text.Remove($at,$doc.Raw.Length).Insert($at,$replacement)
+}
+function Sync-WingValues($items,$targets,$owned,[bool]$entry){
+  foreach($id in @($owned.Keys)){
+    $row=$owned[$id]
+    $obj=if($entry){$items[$id]}else{$items}
+    $k=if($entry){$row.field}else{$id}
+    if(!$obj -or !$obj.Contains($k) -or $obj[$k] -cne $row.set){
+      # The user changed this field after setup. Do not claim it again.
+      $row.detached=$true
+    }
+    if($targets.Contains($id)){continue}
+    if(!$row.detached){
+      if($row.had){$obj[$k]=$row.old}else{$obj.Remove($k)}
+      if($entry -and !$obj.Count -and !$row.existed){$items.Remove($id)}
+    }
+    $owned.Remove($id)
+  }
+  foreach($id in $targets.Keys){
+    if($owned.Contains($id)){continue}
+    $target=$targets[$id]
+    $existed=$items.Contains($id)
+    if($entry -and !$existed){$items[$id]=[ordered]@{}}
+    $obj=if($entry){$items[$id]}else{$items}
+    $k=if($entry){$target.field}else{$id}
+    $had=$obj.Contains($k)
+    if($had -and ($obj[$k] -ceq $target.value -or ($entry -and $k -eq 'alias') -or (!$entry -and $obj[$k] -ne $target.legacy))){continue}
+    $owned[$id]=@{field=$k;had=$had;old=$obj[$k];set=$target.value;existed=$existed}
+    $obj[$k]=$target.value
+  }
+}
+function Write-WingConfigIfUnchanged($file,$before,$after){
+  if($before -ceq $after){return}
+  if([IO.File]::ReadAllText($file) -cne $before){throw 'Vicinae preferences changed during setup'}
+  Write-WingText $file $after
+}
+function Sync-WingVicinae($c){
+  $p=Get-VicinaeFiles
+  $active=$c.associations -eq '1'
+  $saved=Test-Path -LiteralPath $p.receipt -PathType Leaf
+  if(!$active -and !$saved){return}
+  $record=if($saved){[IO.File]::ReadAllText($p.receipt)|ConvertFrom-Json -AsHashtable -DateKind String}
+          else{@{root=$Root;entries=@{};aliases=@{};links=@{}}}
+  if($record.root -ne $Root){throw 'Vicinae integration belongs to another Wing installation'}
+  $routes=Get-WingRoutes
+  $wsh=New-Object -ComObject WScript.Shell
+  $changes=[ordered]@{};$voiceTargets=[ordered]@{};$keep=@{}
+  foreach($route in $routes){
+    $path=Join-Path $p.links ($route.name+'.lnk')
+    if(!$active -or $c[$route.key] -ne '1' -or !(Test-Path -LiteralPath (Join-Path $Root $route.ico) -PathType Leaf)){continue}
+    if(!(New-WingLink $wsh $path $route)){continue}
+    $keep[$route.cmd]=$true
+    $record.links[$route.cmd]=$true
+    if(!$p.installed){continue}
+    foreach($id in $route.ids){$changes[$id]=@{field='enabled';value=$false}}
+    $newId='win32:'+(Get-WingEntry $route).ToLowerInvariant()
+    $changes[$newId]=@{field='alias';value=$route.alias}
+    foreach($alias in $route.voice){
+      $legacy=if($route.key -eq 'files'){$p.explorer}else{$null}
+      $voiceTargets[$alias]=@{value=$path;legacy=$legacy}
+    }
+  }
+  $changesToWrite=@()
+  foreach($part in 'config','voice'){
+    $file=$p[$part]
+    if(!(Test-Path -LiteralPath $file -PathType Leaf)){continue}
+    if([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint){throw "Unexpected link for Vicinae $part"}
+    $before=[IO.File]::ReadAllText($file)
+    if($part -eq 'config'){
+      $after=Set-WingVicinaeConfig $before $changes $record
+    }else{
+      $map=$before|ConvertFrom-Json -AsHashtable -DateKind String
+      $original=ConvertTo-Json -InputObject $map -Depth 10 -Compress
+      Sync-WingValues $map $voiceTargets $record.aliases $false
+      if((ConvertTo-Json -InputObject $map -Depth 10 -Compress) -ceq $original){continue}
+      $after=ConvertTo-Json -InputObject $map -Depth 10
+    }
+    if($after -cne $before){
+      $null=$after|ConvertFrom-Json -AsHashtable -DateKind String
+      $changesToWrite+=@{file=$file;before=$before;after=$after}
+    }
+  }
+  if($active -and !$saved){Write-WingText $p.receipt (ConvertTo-Json -InputObject $record -Depth 30 -Compress)}
+  $written=@()
+  try{
+    foreach($change in $changesToWrite){
+      Write-WingConfigIfUnchanged $change.file $change.before $change.after
+      $written+=$change
+    }
+    foreach($route in $routes){
+      if(!$record.links[$route.cmd] -or $keep[$route.cmd]){continue}
+      $path=Join-Path $p.links ($route.name+'.lnk')
+      if(Test-WingLink $wsh $path $route){[IO.File]::Delete($path)}
+      $record.links.Remove($route.cmd)
+    }
+    if($active){Write-WingText $p.receipt (ConvertTo-Json -InputObject $record -Depth 30 -Compress)}
+    elseif([IO.File]::Exists($p.receipt)){[IO.File]::Delete($p.receipt)}
+  }catch{
+    foreach($change in $written){Write-WingConfigIfUnchanged $change.file $change.after $change.before}
+    throw
+  }
+}

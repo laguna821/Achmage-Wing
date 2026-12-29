@@ -3,10 +3,16 @@ Unicode True
 !include x64.nsh
 !include LogicLib.nsh
 !ifndef VERSION
-!define VERSION "1.0.0-dev.1"
+!define VERSION "1.0.0"
 !endif
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AchmageWing"
 Name "Achmage Wing"
+VIProductVersion "1.0.0.0"
+VIAddVersionKey /LANG=1033 "ProductName" "Achmage Wing"
+VIAddVersionKey /LANG=1033 "FileDescription" "Achmage Wing Setup for Windows x64"
+VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
+VIAddVersionKey /LANG=1033 "ProductVersion" "${VERSION}"
+VIAddVersionKey /LANG=1033 "LegalCopyright" "Achmage Wing contributors"
 OutFile "..\out\Achmage-Wing-Setup-${VERSION}-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\Achmage Wing"
 RequestExecutionLevel user
@@ -69,17 +75,17 @@ Section "Achmage Wing"
   WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
   CreateDirectory "$SMPROGRAMS\Achmage Wing"
-  CreateShortcut "$SMPROGRAMS\Achmage Wing\Wing Settings.lnk" "$INSTDIR\aw.exe" "settings"
-  CreateShortcut "$SMPROGRAMS\Achmage Wing\Restore Windows.lnk" "$INSTDIR\aw.exe" "rescue"
-  CreateShortcut "$SMPROGRAMS\Achmage Wing\Start Wing.lnk" "$INSTDIR\aw.exe" "start"
+  CreateShortcut "$SMPROGRAMS\Achmage Wing\Wing Settings.lnk" "$INSTDIR\bar\smooth.exe" "--wing settings"
+  CreateShortcut "$SMPROGRAMS\Achmage Wing\Restore Windows.lnk" "$INSTDIR\bar\smooth.exe" "--wing rescue"
+  CreateShortcut "$SMPROGRAMS\Achmage Wing\Start Wing.lnk" "$INSTDIR\bar\smooth.exe" "--wing start"
   StrCpy $0 1
-  ExecWait '"$INSTDIR\runtime\pwsh.exe" -NoProfile -NonInteractive -Sta -File "$INSTDIR\wing.ps1" configure' $0
+  ExecWait '"$INSTDIR\runtime\pwsh.exe" -WindowStyle Hidden -NoProfile -NonInteractive -Sta -File "$INSTDIR\wing.ps1" configure' $0
   ${If} $0 == 2
     Goto undo
   ${ElseIf} $0 != 0
     MessageBox MB_OK|MB_ICONEXCLAMATION "$(SetupFailed)"
     StrCpy $0 1
-    ExecWait '"$INSTDIR\runtime\pwsh.exe" -NoProfile -NonInteractive -Sta -File "$INSTDIR\wing.ps1" unregister' $0
+    ExecWait '"$INSTDIR\runtime\pwsh.exe" -WindowStyle Hidden -NoProfile -NonInteractive -Sta -File "$INSTDIR\wing.ps1" unregister' $0
     ${If} $0 == 0
       Goto undo
     ${EndIf}
@@ -110,7 +116,7 @@ Section "Uninstall"
     Abort "Wing installation ownership could not be verified."
   ${EndIf}
   StrCpy $0 1
-  ExecWait '"$INSTDIR\runtime\pwsh.exe" -NoProfile -NonInteractive -Sta -File "$INSTDIR\wing.ps1" unregister' $0
+  ExecWait '"$INSTDIR\runtime\pwsh.exe" -WindowStyle Hidden -NoProfile -NonInteractive -Sta -File "$INSTDIR\wing.ps1" unregister' $0
   ${If} $0 != 0
     MessageBox MB_OK|MB_ICONEXCLAMATION "$(CloseApps)"
     SetErrorLevel 1

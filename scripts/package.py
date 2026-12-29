@@ -11,7 +11,7 @@ import urllib.request
 import uuid
 import zipfile
 
-from source import ROOT, LOCK, CACHE, checkout
+from source import ROOT, LOCK, CACHE, EXCLUDED_TESTS, checkout
 
 OUT = ROOT / "out"
 PAYLOAD = OUT / "payload"
@@ -135,7 +135,7 @@ def build():
     cargo(ROOT, "build", "--release", "--locked")
     for name, args in CRATES.items():
         if name == "rustyfiles":
-            cargo(paths[name], "test", "--locked", "-p", "rf-win", "--lib", "wing_korean_name_index_and_changes")
+            cargo(paths[name], "test", "--locked", "-p", "rf-win", "--lib", "wing_")
         cargo(paths[name], "build", "--release", "--locked", *args)
     assemble(target/"release", target/"release", artifacts)
 
@@ -149,6 +149,8 @@ def copy(src, rel):
 def assemble(launcher, components, artifacts):
     PAYLOAD.mkdir(parents=True, exist_ok=False)
     copy(launcher/"aw.exe", "aw.exe")
+    for app in ("Files", "Notepad", "Calculator", "PhotoView", "Media Player", "Capture", "Argus"):
+        copy(launcher/"wing-open.exe", f"launchers/Wing {app}.exe")
     for project, binaries in BINARIES.items():
         directory = components.parent/"x86_64-pc-windows-msvc"/components.name if project == "LeopardWM" else components
         for src, dst in binaries.items():
@@ -182,8 +184,14 @@ def archive_sources():
     dest.mkdir(parents=True, exist_ok=False)
     for name, item in LOCK["sources"].items():
         path = checkout(name)
-        subprocess.run(["git","archive","--format=zip","--prefix="+name+"/",
-                        "-o",str(dest/(name+".zip")),item["commit"]],cwd=path,check=True)
+        excluded = EXCLUDED_TESTS.get(name, ())
+        archive = dest / (name + ".zip")
+        subprocess.run(["git", "archive", "--format=zip", "--prefix="+name+"/",
+                        "-o", str(archive), item["commit"], "--", ".",
+                        *[":(exclude)"+f for f in excluded]], cwd=path, check=True)
+        with zipfile.ZipFile(archive) as z:
+            if any(name + "/" + f in z.namelist() for f in excluded):
+                raise RuntimeError("Excluded test fixture in source archive")
     subprocess.run(["git","archive","--format=zip","--prefix=Achmage-Wing/",
                     "-o",str(dest/"Achmage-Wing.zip"),"HEAD"],cwd=ROOT,check=True)
     (dest/"SHA256SUMS").write_text("".join(

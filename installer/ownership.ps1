@@ -45,13 +45,16 @@ function Convert-WingSelection([string]$bits,[string]$layout){
   }
   return $c
 }
-function Apply-Choices($c) {
+function Apply-Choices($c,[switch]$AutoDefaults) {
   Assert-RegistrationFree $c
   Confirm-DefaultSwitch $c
   $previous=Read-Options
   $saved=if(Test-Path -LiteralPath $SettingsFile){[IO.File]::ReadAllText($SettingsFile)}
   if($c.associations -eq '1'){Save-Choices}
-  if(Test-Path -LiteralPath $OriginalFile){Stop-Session $false $true}
+  # Keep the original receipt across an in-place settings change. Starting
+  # the standalone downloaded Smooth here can trigger a Windows warning.
+  $restart=(Test-Path -LiteralPath $OriginalFile) -and $previous.bar -eq '1' -and $c.bar -eq '1'
+  if(Test-Path -LiteralPath $OriginalFile){Stop-Session $false (!$restart)}
   $pathBefore=Test-Path -LiteralPath $PathReceipt
   try{
     Write-Options $c
@@ -60,9 +63,6 @@ function Apply-Choices($c) {
     Unregister-Apps $c
     if($c.associations -eq '1'){
       Register-Apps $c
-      if($previous.associations -ne '1' -or @('note','photo','media').Where({$c[$_] -eq '1' -and $previous[$_] -ne '1'}).Count){
-        Start-Process 'ms-settings:defaultapps'
-      }
     }
   }catch{
     $cause=$_
@@ -71,9 +71,19 @@ function Apply-Choices($c) {
     if($saved){
       Write-WingText $SettingsFile $saved
       if($previous.associations -eq '1'){Register-Apps $previous}
+      if($restart){Start-Session $previous}
     }elseif(Test-Path -LiteralPath $SettingsFile){[IO.File]::Delete($SettingsFile)}
     if(!$pathBefore){Remove-WingPath}
     if(!$saved -and (Test-Path -LiteralPath $TypeReceipt)){[IO.File]::Delete($TypeReceipt)}
     throw $cause
+  }
+  # A declined or unavailable Settings page must not undo a successful install.
+  if($c.associations -eq '1' -and ($Action -eq 'configure' -or $previous.associations -ne '1' -or
+      @('note','photo','media').Where({$c[$_] -eq '1' -and $previous[$_] -ne '1'}).Count)){
+    try{Show-WingDefaultReview $c -FirstRun -AutoDefaults:$AutoDefaults}
+    catch{
+      Add-Type -AssemblyName System.Windows.Forms
+      [void][Windows.Forms.MessageBox]::Show((Local-Label 'Wing is installed. Run aw defaults to review file types.|Wing이 설치됐습니다. aw defaults로 기본 앱을 다시 확인하세요.'),'Achmage Wing')
+    }
   }
 }

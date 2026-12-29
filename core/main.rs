@@ -13,7 +13,7 @@ mod keys;
 #[path = "../integrations/wing_search.rs"]
 mod wing_search;
 const HELP: &str = "Achmage Wing 1.0 • Windows 11 x64
-aw settings | start | status | doctor [--objects] | off | rescue
+aw settings | defaults | start | status | doctor [--objects] | off | rescue
 aw files [PATH] | find TEXT [--in FOLDER] | note [FILE] | calc | photo [FILE] | media [FILE]
 aw shot [screen] | rec start | rec stop | monitor | left | right | swap
 aw plan COMMAND ...     Show the launch target without starting it";
@@ -195,7 +195,7 @@ fn run(mut a: Vec<String>) -> Result<(), String> {
         .to_path_buf();
     if (matches!(
         op,
-        "start" | "off" | "rescue" | "settings" | "doctor" | "status"
+        "start" | "off" | "rescue" | "settings" | "defaults" | "doctor" | "status"
     ) && a.len() == 1)
         || (op == "doctor" && a.len() == 2 && a[1] == "--objects")
     {

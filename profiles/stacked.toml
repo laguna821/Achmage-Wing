@@ -11,6 +11,7 @@ outer_gap_bottom = 10
 
 [behavior]
 focus_wrap = true
+fullscreen_follows_focus = true
 new_window_monitor = "focused"
 focus_crosses_monitors = false
 focus_follows_mouse = false
@@ -22,8 +23,9 @@ check_for_updates = false
 disable_snap_layouts = false
 
 [animation]
-scroll_duration_ms = 85
-workspace_switch_duration_ms = 170
+scroll_duration_ms = 150
+workspace_switch_duration_ms = 205
+easing = "ease_in_out"
 reduce_motion_on_battery = true
 
 [hotkeys]
@@ -31,6 +33,7 @@ scroll_modifier = "Win"
 disabled = ["close_window"]
 "Win+Left" = "focus_left"
 "Win+Right" = "focus_right"
+"Win+F" = "toggle_fullscreen"
 "Win+Up" = "swap_vertical_workspaces"
 "Win+Down" = "swap_vertical_workspaces"
 "Ctrl+Alt+Left" = "focus_left"

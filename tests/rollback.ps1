@@ -17,6 +17,7 @@ $script:processes=@()
 $script:tests=0
 $script:unregistered=0
 function Assert-Wing($ok,$label){if(!$ok){throw "FAILED $label"};$script:tests++;Write-Output "ok $label"}
+function Sync-WingVicinae($choices){}
 function Get-RunValue($name){$script:Run[$name]}
 function Set-RunValue($name,$value){$script:Run[$name]=$value}
 function Get-Choice($ext){$script:Choice[$ext]}
@@ -78,7 +79,44 @@ Remove-WingPath
 Assert-Wing ($script:PathValue -ceq $Root) 'leave pre-existing PATH alone'
 $script:PathValue=$before
 $script:Choice['.txt']='Old.Editor'
+$IeumExe=Join-Path $HomeDir 'Program Files\IeumOffice\IeumOffice.exe'
 Save-Choices
+Assert-Wing (!(Test-WingFileTool @{associations='1'} 'ieum')) 'optional office handler stays off without the app'
+$script:Choice['.txt']='Later.Name'
+$script:Choice['.docx']='Word.Document.12'
+Write-WingText $IeumExe 'fixture'
+Save-Choices
+$both=Get-Content $TypeReceipt -Raw|ConvertFrom-Json -AsHashtable
+Assert-Wing ($both.Count -eq 41 -and $both['.txt'] -ceq 'Old.Editor' -and $both['.docx'] -ceq 'Word.Document.12') 'add 32 new types without replacing nine earlier defaults'
+Assert-Wing ((Get-WingOpenCommand 'ieum') -ceq ('"'+$IeumExe+'" "%1"')) 'quote the fixed office executable and file argument'
+Assert-Wing ((Test-WingFileTool @{associations='1'} 'ieum') -and !(Test-WingFileTool @{associations='0'} 'ieum')) 'office follows the association toggle'
+$preferred=@(Get-WingPreferredTypes @{associations='1';note='1';photo='1';media='1'})
+Assert-Wing (($preferred.Tool -join ',') -ceq 'ieum,note,media' -and $preferred[0].Extensions.Count -eq 36 -and $preferred[0].Extensions -contains '.md' -and $preferred[0].Extensions -contains '.markdown' -and $preferred[0].Extensions -notcontains '.txt' -and ($preferred[1].Extensions -join ',') -ceq '.txt,.log' -and $preferred[2].Extensions.Count -eq 3) 'one preferred handler per file type'
+& {
+  # Isolate HKCR and pre-existing implicit choices from the real Windows account.
+  $nativeCommand=Get-WingOpenCommand 'ieum'
+  function Get-Item([string]$LiteralPath,[string]$ErrorAction){
+    $entry=[pscustomobject]@{}
+    if($LiteralPath -eq 'Registry::HKEY_CLASSES_ROOT\.tsv\OpenWithProgids'){
+      $entry|Add-Member ScriptMethod GetValueNames { @('Other.Product','IeumOffice.TSVDocument') }
+    }elseif($LiteralPath -eq 'Registry::HKEY_CLASSES_ROOT\IeumOffice.TSVDocument\shell\open\command'){
+      $entry|Add-Member ScriptMethod GetValue { param($name) $nativeCommand }
+    }elseif($LiteralPath -eq 'HKCU:\Software\Classes\.dot'){
+      $entry|Add-Member ScriptMethod GetValue { param($name) 'Word.Template.8' }
+    }else{return}
+    $entry
+  }
+  $typeId=Get-WingTypeId 'ieum' '.tsv'
+  Assert-Wing ($typeId -ceq 'IeumOffice.TSVDocument' -and !(Test-WingOfferHandler 'ieum' '.tsv' $typeId)) 'reuse the native registration without duplicating Open With'
+  $nativeCommand='"C:\AnotherApp\app.exe" "%1"'
+  Assert-Wing ((Get-WingTypeId 'ieum' '.tsv') -ceq 'AchmageWing.ieum') 'reject a mismatched native handler'
+  Assert-Wing (!(Test-WingOfferHandler 'ieum' '.dot' 'AchmageWing.ieum')) 'preserve an implicit template handler'
+  Assert-Wing (Test-WingOfferHandler 'ieum' '.twd' 'AchmageWing.ieum') 'offer office for a format without a handler'
+}
+$script:Choice['.docx']='AchmageWing.ieum'
+Assert-Wing (@(Get-DefaultsToRestore).Count -eq 1 -and (Get-DefaultsToRestore) -match 'Word.Document.12') 'prompt before removing an active office handler'
+Assert-Wing (@(Get-DefaultsToRestore @{associations='1'}).Count -eq 0) 'keep the office handler while enabled'
+$script:Choice['.docx']='Changed.By.User'
 $script:Choice['.txt']='AchmageWing.note'
 $script:Choice['.png']='New.Viewer'
 Assert-Wing (@(Get-DefaultsToRestore).Count -eq 1 -and (Get-DefaultsToRestore) -match 'Old.Editor') 'only affected associations with prior choice'

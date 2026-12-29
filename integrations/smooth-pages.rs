@@ -28,14 +28,38 @@ fn wing_rows(l: &mut List, group: u64) {
                 let parent = label(catalog()[d.parent(i).unwrap()]["label"].as_str().unwrap());
                 format!("{}  ·  {}", parent, label("Enable first|먼저 켜세요"))
             };
-            drop(l.row(title, &reason, 0.0));
+            let _ = l.row(title, &reason, 0.0);
         }
     }
     if group == 1 {
         if d.original[9] {
             l.button("RustyFiles",label("Search from the folder or Home|현재 폴더 또는 홈에서 검색합니다."),label("Open|열기"),Act::Wing("files",0));
         }
-        l.button(label("Default apps|기본 앱"),"",label("Windows settings|Windows 설정"),Act::Url("ms-settings:defaultapps".into()));
+        if d.original[22] {
+            l.section(label("Windows file associations|Windows 파일 연결"));
+            let ieum = std::env::var_os("ProgramFiles")
+                .is_some_and(|dir| std::path::PathBuf::from(dir).join(r"IeumOffice\IeumOffice.exe").is_file());
+            l.button(label("Check Windows defaults|Windows 기본 앱 확인"),
+                label("Review remaining types and recheck after changes|남은 확장자만 모아서 확인하고 설정을 바꾸면 다시 검사합니다."),
+                label("Review|확인하기"), Act::Wing("defaults",0));
+            if ieum {
+                l.button(label("IeumOffice|이음오피스"),
+                    label("Documents, Markdown, PDF, spreadsheets, slides and pictures|한글 · 문서 · MD · PDF · 표 · 발표 · 사진"),
+                    label("Choose defaults|기본값 선택"),
+                    Act::Url("ms-settings:defaultapps?registeredAppMachine=IeumOffice".into()));
+            }
+            for (index, tool, title, extensions) in [
+                (12, "Wing%20Notepad", "Notepad|메모장", "TXT · LOG"),
+                (14, "Wing%20PhotoView", "PhotoView|사진 뷰어", "JPG · JPEG · PNG · BMP"),
+                (15, "Wing%20Media%20Player", "Media player|미디어 플레이어", "MP4 · MP3 · WAV"),
+            ] {
+                if d.original[index] && !(ieum && index == 14) {
+                    l.button(label(title), extensions, label("Choose defaults|기본값 선택"),
+                        Act::Url(format!("ms-settings:defaultapps?registeredAppUser={tool}")));
+                }
+            }
+        }
+        l.button(label("All default apps|기본 앱 전체"),"",label("Windows settings|Windows 설정"),Act::Url("ms-settings:defaultapps".into()));
     }
     if group == 2 {
         if d.original[18] { l.button(label("Save recording|녹화 저장"),"",label("Stop|녹화 중지"),Act::Wing("stop",0)); }

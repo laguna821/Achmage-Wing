@@ -4,4 +4,4 @@ version = 4
 
 [[package]]
 name = "achmage-wing"
-version = "1.0.0-dev.1"
+version = "1.0.0"

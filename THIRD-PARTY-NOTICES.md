@@ -11,4 +11,6 @@ Wing's own integration code is GPL-3.0-only. Components run as separate programs
 | Argus | [Ray-lea/Argus](https://github.com/Ray-lea/Argus) | Unmodified portable build, [AGPL-3.0](licenses/Argus-LICENSE.txt). |
 | PowerShell | [PowerShell/PowerShell](https://github.com/PowerShell/PowerShell) | Microsoft portable distribution, license and third-party notices in the runtime directory. |
 
+The WinRust source archive omits its unrelated moderation test fixture `tests/moderation/fixtures.mjs`. The pinned commit identifies the full upstream tree. All build inputs for the bundled programs are retained.
+
 For source redistribution run `python scripts/package.py source`. Keep the upstream archives, Wing source, patches, lockfiles, instructions and license notices alongside the matching installer. The package builder verifies pins before assembling anything. The release review must verify corresponding source and all required dependency notices before any binary distribution. The project has no affiliation with the upstream maintainers or Microsoft.

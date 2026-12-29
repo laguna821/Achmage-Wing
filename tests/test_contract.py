@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import tomllib
 import unittest
 import zipfile
 
@@ -12,6 +13,43 @@ import acceptance
 import package
 
 class Distribution(unittest.TestCase):
+    def test_shell_launch_does_not_create_a_console(self):
+        setup = (ROOT/"installer/Wing.nsi").read_text(encoding="utf8")
+        manager = (ROOT/"installer/wing.ps1").read_text(encoding="utf8")
+        patch = (ROOT/"patches/smooth.patch").read_text(encoding="utf8")
+        self.assertIn('+#![windows_subsystem = "windows"]', patch)
+        self.assertIn(".creation_flags(0x08000000).spawn()", patch)
+        for action in ("settings", "rescue", "start"):
+            self.assertIn(r'"$INSTDIR\bar\smooth.exe" "--wing ' + action + '"', setup)
+        self.assertIn("""Set-RunValue 'AchmageWing' ('"'+$Bar+'" --wing start')""", manager)
+        self.assertNotIn('windows_subsystem = "windows"', (ROOT/"core/main.rs").read_text(encoding="utf8"))
+
+    def test_fullscreen_profiles(self):
+        for name in ("single", "side", "stacked"):
+            with self.subTest(layout=name):
+                config = tomllib.loads((ROOT/"profiles"/f"{name}.toml").read_text(encoding="utf8"))
+                self.assertTrue(config["behavior"]["fullscreen_follows_focus"])
+                self.assertTrue(config["behavior"]["focus_wrap"])
+                self.assertEqual(config["animation"]["easing"], "ease_in_out")
+                self.assertEqual(config["animation"]["scroll_duration_ms"], 150)
+                self.assertEqual(config["animation"]["workspace_switch_duration_ms"], 205)
+                self.assertEqual(config["hotkeys"]["Win+F"], "toggle_fullscreen")
+                for side in ("Left", "Right"):
+                    self.assertEqual(config["hotkeys"][f"Win+{side}"], f"focus_{side.lower()}")
+
+    def test_desktop_selection_and_new_tiles_ship_together(self):
+        smooth = (ROOT/"patches/smooth.patch").read_text(encoding="utf8")
+        desktop = (ROOT/"patches/LeopardWM.patch").read_text(encoding="utf8")
+        self.assertIn('self.commit_switch(h)', smooth)
+        self.assertIn('self.commit_switch(h),', smooth)
+        self.assertIn('"type":"wing_activate"', smooth)
+        self.assertIn("IpcCommand::WingActivate", desktop)
+        self.assertIn("wing_new_app_inherits_both_fullscreen_modes", desktop)
+        self.assertIn("wing_new_app_pushes_neighbors_without_shrinking", desktop)
+        self.assertIn("wing_selection_keeps_display_and_size", desktop)
+        self.assertIn("wing_cross_display_drop_uses_pointer", desktop)
+        self.assertIn("wing_drop_into_tiled_monitor_moves_only_selected_peer", desktop)
+
     def test_search_is_embedded(self):
         self.assertEqual(set(package.LOCK["downloads"]), {"Argus", "PowerShell"})
         targets = [ROOT/"core/main.rs", ROOT/"scripts/package.py", *list((ROOT/"installer").iterdir())]
@@ -34,12 +72,42 @@ class Distribution(unittest.TestCase):
         self.assertEqual({e["group"] for e in rows}, {0,1,2,3})
         patch = (ROOT/"patches/smooth.patch").read_text(encoding="utf8")
         plus = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++"))
-        for text in [catalog, (ROOT/"integrations/smooth-options.rs").read_text(encoding="utf8"),
+        for text in [catalog, (ROOT/"integrations/smooth-wing.rs").read_text(encoding="utf8"),
+                     (ROOT/"integrations/smooth-switcher.rs").read_text(encoding="utf8"),
+                     (ROOT/"integrations/smooth-options.rs").read_text(encoding="utf8"),
                      (ROOT/"integrations/smooth-pages.rs").read_text(encoding="utf8")]:
             self.assertIn(text.strip(), plus)
         self.assertGreaterEqual(plus.count("What::Settings(Page::entry())"), 5)
         self.assertTrue(all(e["key"].isascii() and "|" in e["label"] for e in rows))
         self.assertIn('cmd.arg("-Selection")', (ROOT/"core/main.rs").read_text(encoding="utf8"))
+    def test_launcher_and_association_contract(self):
+        installer = (ROOT/"installer/vicinae.ps1").read_text(encoding="utf8")
+        opener = (ROOT/"core/opener.rs").read_text(encoding="utf8")
+        packer = (ROOT/"scripts/package.py").read_text(encoding="utf8")
+        self.assertIn('#![windows_subsystem = "windows"]', opener)
+        for app in ("Files", "Notepad", "Calculator", "PhotoView", "Media Player", "Capture", "Argus"):
+            self.assertIn("app='Wing " + app + "'", installer)
+            self.assertIn('"wing ' + app.lower() + '"', opener)
+            self.assertIn('"' + app + '"', packer)
+        self.assertIn("Sync-WingVicinae @{}", (ROOT/"installer/wing.ps1").read_text(encoding="utf8"))
+        self.assertIn("wing_open::open(path)", (ROOT/"patches/rustyfiles.patch").read_text(encoding="utf8"))
+
+    def test_ieumoffice_file_types(self):
+        rows = json.loads((ROOT / "installer/features.json").read_text(encoding="utf8"))
+        catalog = next(row for row in rows if row["key"] == "associations")["ieumOffice"]
+        self.assertCountEqual(catalog["extensions"],
+                              "docx odt xlsx xlsm xls csv tsv ods pptx pdf md markdown txt json html htm xmind hwp hwpx epub drawio dio vsdx whiteboard voicenote excalidraw png jpg jpeg webp gif bmp mm twd doc dot ppt".split())
+        self.assertCountEqual(catalog["doubleExtensions"],
+                              ["drawio.svg", "drawio.png", "excalidraw.svg", "excalidraw.png"])
+        self.assertTrue({"svg", "log", "exe", "lnk", "rtf", "odp"}.isdisjoint(catalog["extensions"]))
+        page = (ROOT / "integrations/smooth-pages.rs").read_text(encoding="utf8")
+        self.assertIn("registeredAppMachine=IeumOffice", page)
+        self.assertIn('Act::Wing("defaults",0)', page)
+        self.assertIn('TXT · LOG', page)
+        router = (ROOT / "patches/rustyfiles.patch").read_text(encoding="utf8")
+        self.assertIn('feature["ieumOffice"]', router)
+        self.assertIn('office_installation()', router)
+
     def test_pins(self):
         for row in package.LOCK["sources"].values():
             self.assertRegex(row["commit"],"^[a-f0-9]{40}$")

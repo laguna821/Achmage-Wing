@@ -63,7 +63,7 @@ index 19c5240..9402694 100644
 -        .detach();
 +        self.walk_sizes(dirs, cx);
      }
- 
+
      /// Measures `dirs` by walking them on the disk (the shared workers), the running totals shown as they grow.
 @@ -18666,7 +18619,15 @@ fn search_under(
      // folder to ask Windows' search about or to walk).
@@ -98,7 +98,7 @@ index 4a450ab..57a846a 100644
 +++ b/crates/rf-app/src/quick_jump.rs
 @@ -257,6 +257,10 @@ pub(crate) fn merge_rows(
      }
- 
+
      let mut seen = HashSet::new();
 +    #[cfg(windows)]
 +    if raw_query.contains(['|', '!', '"']) || raw_query.to_ascii_lowercase().contains("ext:") {
@@ -110,7 +110,7 @@ index 4a450ab..57a846a 100644
 @@ -277,7 +281,7 @@ pub(crate) fn merge_rows(
      (typed, scored.into_iter().map(|(_, _, _, e)| e).collect())
  }
- 
+
 -/// Queries rustyfiles' whole-disk name index (falling back to Everything when running and no built-in root is ready).
 +/// Queries rustyfiles' whole-disk name index.
  /// Blocking: must run off the UI thread.
@@ -141,7 +141,7 @@ index 4a450ab..57a846a 100644
 @@ -331,13 +350,6 @@ fn search_disk(query: &str, mode: JumpMode, index_on: bool, include_hidden: bool
          return (entries, IndexHint::Ready);
      }
- 
+
 -    // Fallback: if rustyfiles' index is off or still building, Everything answers in milliseconds when running.
 -    if rf_win::everything::available() {
 -        let ev_hits = rf_win::everything::search(trimmed, dirs_only, 150);
@@ -166,7 +166,7 @@ index e68b36a..9f2b5e0 100644
 --- a/crates/rf-app/src/quick_search.rs
 +++ b/crates/rf-app/src/quick_search.rs
 @@ -1297,6 +1297,26 @@ pub(crate) fn set_file_search_options(include_hidden: bool, result_limit: usize)
- 
+
  pub(crate) fn search_files(query: &str, index_on: bool) -> FilesFound {
      let limit = FILE_RESULT_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
 +    #[cfg(windows)]
@@ -261,16 +261,17 @@ index 4826f91..5c83ece 100644
 +        }
          s
      }
- 
+
 diff --git a/crates/rf-win/src/lib.rs b/crates/rf-win/src/lib.rs
-index 7d2c391..ca92001 100644
+index 7d2c391..22d123c 100644
 --- a/crates/rf-win/src/lib.rs
 +++ b/crates/rf-win/src/lib.rs
-@@ -58,7 +58,7 @@ pub mod fastdelete;
+@@ -58,7 +58,8 @@ pub mod fastdelete;
  pub mod fastrecycle;
  pub mod fileops;
  pub mod foldersize;
 -pub mod everything;
++mod wing_open;
 +pub mod wing_search;
  pub mod sysparams;
  pub mod overlays;
@@ -291,7 +292,7 @@ index 1b35060..cca18e2 100644
 @@ -1666,6 +1666,31 @@ mod tests {
          n
      }
- 
+
 +    #[test]
 +    fn wing_korean_name_index_and_changes() {
 +        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -326,7 +327,7 @@ index 76a0203..578d283 100644
 +++ b/crates/rf-win/src/search/matcher.rs
 @@ -10,6 +10,8 @@ pub(crate) fn fold(s: &str) -> Vec<char> {
  }
- 
+
  pub enum Matcher {
 +    #[cfg(windows)]
 +    Wing(crate::wing_search::Query<Matcher>),
@@ -334,7 +335,7 @@ index 76a0203..578d283 100644
      Substr {
          chars: Vec<char>,
 @@ -25,9 +27,17 @@ pub enum Matcher {
- 
+
  impl Matcher {
      pub fn new(pattern: &str) -> Self {
 +        #[cfg(windows)]
@@ -353,7 +354,7 @@ index 76a0203..578d283 100644
          let chars = fold(pattern.trim());
          if chars.is_empty() {
 @@ -46,6 +56,8 @@ impl Matcher {
- 
+
      pub fn is_match(&self, name: &str) -> bool {
          match self {
 +            #[cfg(windows)]
@@ -361,6 +362,244 @@ index 76a0203..578d283 100644
              Matcher::All => true,
              Matcher::Substr { chars, ascii } => {
                  if name.is_ascii() {
+diff --git a/crates/rf-win/src/shell.rs b/crates/rf-win/src/shell.rs
+index bba7ac0..ec78d40 100644
+--- a/crates/rf-win/src/shell.rs
++++ b/crates/rf-win/src/shell.rs
+@@ -206,6 +206,9 @@ fn is_run_dialog_path(path: &Path) -> bool {
+ /// which other programs rewrite: 360 Total Security points it at its own program and renames its `DelegateExecute`, after which the
+ /// chooser never appeared from rustyfiles while it still did from Explorer (issue 1147, found by the reporter).
+ pub fn open(path: &Path) -> anyhow::Result<()> {
++    if crate::wing_open::open(path) {
++        return Ok(());
++    }
+     // Issue 5076: Win32 path normalisation strips trailing dots and spaces from every component, so a file inside a folder like
+     // `Inc.` fails to open under its plain path (and `SHCreateItemFromParsingName` rejects `\\?\` paths too). Resolve to the 8.3
+     // short path first, or return a clear error when short names are disabled on the volume.
+diff --git a/crates/rf-win/src/wing_open.rs b/crates/rf-win/src/wing_open.rs
+new file mode 100644
+index 0000000..2876973
+--- /dev/null
++++ b/crates/rf-win/src/wing_open.rs
+@@ -0,0 +1,218 @@
++//! Only the installed Wing instance opts in. Explicit Open With, other
++//! RustyFiles profiles and unrelated extensions retain Windows dispatch.
++use std::path::Path;
++
++fn target(ext: &str, config: &str) -> Option<&'static str> {
++    let (flag, name) = match ext.to_ascii_lowercase().as_str() {
++        "txt" | "log" => ("note", "Wing Notepad.exe"),
++        "jpg" | "jpeg" | "png" | "bmp" => ("photo", "Wing PhotoView.exe"),
++        "mp4" | "mp3" | "wav" => ("media", "Wing Media Player.exe"),
++        _ => return None,
++    };
++    let enabled = |key: &str| {
++        config
++            .lines()
++            .any(|s| s.split_once('=') == Some((key, "1")))
++    };
++    (enabled("associations") && enabled(flag) && enabled("files")).then_some(name)
++}
++
++#[derive(serde::Deserialize)]
++#[serde(rename_all = "camelCase")]
++struct OfficeTypes {
++    extensions: Vec<String>,
++    double_extensions: Vec<String>,
++}
++
++impl OfficeTypes {
++    fn read(contents: &str) -> Option<Self> {
++        let mut catalog: Vec<serde_json::Value> = serde_json::from_str(contents).ok()?;
++        let feature = catalog.iter_mut().find(|f| f["key"] == "associations")?;
++        serde_json::from_value(feature["ieumOffice"].take()).ok()
++    }
++
++    fn handles(&self, path: &Path) -> bool {
++        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
++            return false;
++        };
++        let lower = name.to_ascii_lowercase();
++        let Some((base, ext)) = lower.rsplit_once('.') else {
++            return false;
++        };
++        !base.is_empty()
++            && (self.extensions.iter().any(|e| e == ext)
++                || self.double_extensions.iter().any(|e| {
++                    lower
++                        .strip_suffix(e.as_str())
++                        .is_some_and(|s| s.len() > 1 && s.ends_with('.'))
++                }))
++    }
++}
++
++fn office_installation() -> Option<std::path::PathBuf> {
++    // Only a fixed application location, never a command string from a document
++    // or an executable found by searching the folder that contains the file.
++    let exe = std::path::PathBuf::from(std::env::var_os("ProgramFiles")?)
++        .join("IeumOffice")
++        .join("IeumOffice.exe");
++    exe.is_file().then_some(exe)
++}
++
++fn choose(
++    path: &Path,
++    config: &str,
++    office: Option<&Path>,
++    types: Option<&OfficeTypes>,
++    root: &Path,
++) -> Option<std::path::PathBuf> {
++    if !["associations=1", "files=1"]
++        .iter()
++        .all(|k| config.lines().any(|l| l == *k))
++    {
++        return None;
++    }
++    // TXT is also supported by IeumOffice. Prefer WinRust Notepad when enabled.
++    if let Some(ext) = path.extension().and_then(|e| e.to_str())
++        && ext.eq_ignore_ascii_case("txt")
++        && let Some(app) = target(ext, config)
++    {
++        return Some(root.join("launchers").join(app));
++    }
++    if let Some(exe) = office
++        && types.is_some_and(|t| t.handles(path))
++    {
++        return Some(exe.to_path_buf());
++    }
++    let name = target(path.extension()?.to_str()?, config)?;
++    Some(root.join("launchers").join(name))
++}
++
++fn launcher(path: &Path) -> Option<std::path::PathBuf> {
++    if std::env::var_os("RUSTYFILES_INSTANCE")?.as_os_str() != "AchmageWing" || !path.is_absolute()
++    {
++        return None;
++    }
++    path.extension()?;
++    let exe = std::env::current_exe().ok()?;
++    let dir = exe.parent()?;
++    if dir.file_name()? != "files" {
++        return None;
++    }
++    let root = dir.parent()?;
++    let home = std::path::PathBuf::from(std::env::var_os("WING_DATA")?);
++    let settings = std::fs::read_to_string(home.join("wing.ini")).ok()?;
++    static TYPES: std::sync::OnceLock<Option<OfficeTypes>> = std::sync::OnceLock::new();
++    let types = TYPES.get_or_init(|| {
++        OfficeTypes::read(&std::fs::read_to_string(root.join("features.json")).ok()?)
++    });
++    let office = office_installation();
++    let exe = choose(path, &settings, office.as_deref(), types.as_ref(), root)?;
++    (exe.is_file() && path.is_file()).then_some(exe)
++}
++
++pub(crate) fn open(path: &Path) -> bool {
++    let Some(exe) = launcher(path) else {
++        return false;
++    };
++    std::process::Command::new(exe).arg(path).spawn().is_ok()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn wing_open_ieum_precedes_fallback_and_respects_opt_out() {
++        let types = OfficeTypes::read(r#"[{"key":"associations","ieumOffice":{"extensions":["txt","md","markdown","png","docx","json"],"doubleExtensions":["drawio.svg","excalidraw.svg"]}}]"#).unwrap();
++        let root = Path::new(r"C:\Wing");
++        let office = Path::new(r"C:\Program Files\IeumOffice\IeumOffice.exe");
++        let active = "associations=1\r\nfiles=1\r\nnote=1\r\nphoto=1\r\nmedia=1\r\n";
++        let select = |file: &str, cfg: &str, exe: Option<&Path>| {
++            choose(Path::new(file), cfg, exe, Some(&types), root)
++        };
++        for file in ["한글 공백.TXT", "a.txt", "readme.Md.TxT", "a.log"] {
++            assert_eq!(
++                select(file, active, Some(office)),
++                Some(root.join(r"launchers\Wing Notepad.exe"))
++            );
++            for flag in ["files=1", "associations=1"] {
++                assert_eq!(select(file, &active.replace(flag, ""), Some(office)), None);
++            }
++        }
++        assert_eq!(
++            select("a.txt", &active.replace("note=1", "note=0"), Some(office)).as_deref(),
++            Some(office)
++        );
++        for file in [
++            "한글 공백.MD",
++            "a.Markdown",
++            "a.PNG",
++            "a.docx",
++            "a.JSON",
++            "a.Drawio.Svg",
++            "a.excalidraw.svg",
++        ] {
++            assert_eq!(select(file, active, Some(office)).as_deref(), Some(office));
++            for flag in ["files=1", "associations=1"] {
++                assert_eq!(select(file, &active.replace(flag, ""), Some(office)), None);
++            }
++        }
++        for file in [
++            "a.svg",
++            "a.notdrawio.svg",
++            "a.docx.exe",
++            "a.lnk",
++            "file.drawio.svg.bat",
++            "folder.docx\\a.rtf",
++        ] {
++            assert_eq!(select(file, active, Some(office)), None);
++        }
++        assert_eq!(
++            select("x.txt", active, None),
++            Some(root.join(r"launchers\Wing Notepad.exe"))
++        );
++        assert_eq!(
++            select("x.png", active, None),
++            Some(root.join(r"launchers\Wing PhotoView.exe"))
++        );
++        assert_eq!(
++            select("x.log", active, Some(office)),
++            Some(root.join(r"launchers\Wing Notepad.exe"))
++        );
++        assert_eq!(
++            select("x.mp4", active, Some(office)),
++            Some(root.join(r"launchers\Wing Media Player.exe"))
++        );
++        assert_eq!(select("x.docx", active, None), None);
++        assert!(OfficeTypes::read("[]").is_none());
++    }
++
++    #[test]
++    fn wing_open_routes_only_enabled_types() {
++        let active = "associations=1\r\nfiles=1\r\nnote=1\r\nphoto=1\r\nmedia=1\r\n";
++        for (ext, app, setting) in [
++            ("TXT", "Wing Notepad.exe", "note"),
++            ("log", "Wing Notepad.exe", "note"),
++            ("JPG", "Wing PhotoView.exe", "photo"),
++            ("Jpeg", "Wing PhotoView.exe", "photo"),
++            ("png", "Wing PhotoView.exe", "photo"),
++            ("bmp", "Wing PhotoView.exe", "photo"),
++            ("MP4", "Wing Media Player.exe", "media"),
++            ("Mp3", "Wing Media Player.exe", "media"),
++            ("wav", "Wing Media Player.exe", "media"),
++        ] {
++            assert_eq!(target(ext, active), Some(app));
++            for flag in ["associations", "files", setting] {
++                assert_eq!(
++                    target(
++                        ext,
++                        &active.replace(&format!("{flag}=1"), &format!("{flag}=0"))
++                    ),
++                    None
++                );
++            }
++        }
++        for ext in ["", "jpg.exe", "lnk", "pdf", "hwpx", "bat"] {
++            assert_eq!(target(ext, active), None);
++        }
++    }
++}
 diff --git a/crates/rf-win/src/wing_search.rs b/crates/rf-win/src/wing_search.rs
 new file mode 100644
 index 0000000..6b9de7b

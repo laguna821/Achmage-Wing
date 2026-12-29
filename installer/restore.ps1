@@ -1,5 +1,16 @@
 # Reversible integration. UserChoice is read only, including when this script runs elevated.
 $FileTypes=[ordered]@{note=@('.txt','.log');photo=@('.jpg','.jpeg','.png','.bmp');media=@('.mp4','.mp3','.wav')}
+$IeumExe=Join-Path $env:ProgramFiles 'IeumOffice\IeumOffice.exe'
+$officeCatalog=($Features|Where-Object key -eq 'associations').ieumOffice
+$FileTypes['ieum']=@($officeCatalog.extensions|ForEach-Object {
+  if($_ -cnotmatch '^[a-z0-9]{1,20}$'){throw 'Invalid IeumOffice file extension'}
+  '.'+$_
+})
+function Test-WingFileTool($cfg,[string]$tool) {
+  if($cfg.associations -ne '1'){return $false}
+  if($tool -eq 'ieum'){return [IO.File]::Exists($IeumExe)}
+  return ($cfg[$tool] -eq '1')
+}
 $TypeReceipt=Join-Path $HomeDir 'default-apps-before.json'
 function Get-Choice([string]$Ext) {
   $base="HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$Ext"
@@ -9,17 +20,24 @@ function Get-Choice([string]$Ext) {
   }
 }
 function Save-Choices {
-  if(Test-Path -LiteralPath $TypeReceipt){return}
-  $prior=@{}
+  # When upgrading, never replace the pre-install value of an existing type,
+  # including an explicitly missing value. Add only newly supported types.
+  $prior=if(Test-Path -LiteralPath $TypeReceipt){
+    [IO.File]::ReadAllText($TypeReceipt)|ConvertFrom-Json -AsHashtable
+  }else{@{}}
+  $changed=$false
   foreach($tool in $FileTypes.Keys){
-    foreach($ext in $FileTypes[$tool]){$prior[$ext]=Get-Choice $ext}
+    if($tool -eq 'ieum' -and ![IO.File]::Exists($IeumExe)){continue}
+    foreach($ext in $FileTypes[$tool]){
+      if(!$prior.Contains($ext)){$prior[$ext]=Get-Choice $ext;$changed=$true}
+    }
   }
-  Write-WingText $TypeReceipt ($prior|ConvertTo-Json -Compress)
+  if($changed){Write-WingText $TypeReceipt ($prior|ConvertTo-Json -Compress)}
 }
 function Get-DefaultsToRestore($keep=@{}) {
   $before=if(Test-Path -LiteralPath $TypeReceipt){[IO.File]::ReadAllText($TypeReceipt)|ConvertFrom-Json}
   foreach($tool in $FileTypes.Keys){
-    if($keep.associations -eq '1' -and $keep[$tool] -eq '1'){continue}
+    if(Test-WingFileTool $keep $tool){continue}
     foreach($ext in $FileTypes[$tool]){
       if((Get-Choice $ext) -eq "AchmageWing.$tool"){
         $prior=if($before -and $before.$ext){$before.$ext}else{Local-Label 'Choose an app|앱 선택'}
@@ -44,12 +62,20 @@ function Confirm-DefaultSwitch($keep=@{}) {
 function Assert-RegistrationFree($cfg){
   if($cfg.associations -ne '1'){return}
   foreach($tool in $FileTypes.Keys){
-    if($cfg[$tool] -ne '1'){continue}
+    if(!(Test-WingFileTool $cfg $tool)){continue}
     $id="AchmageWing.$tool"
     $cap="Software\Achmage\Wing\Capabilities\$tool"
-    $value=(Get-ItemProperty -LiteralPath 'HKCU:\Software\RegisteredApplications' -Name $id -ErrorAction SilentlyContinue).$id
+    $registered=Get-Item -LiteralPath 'HKCU:\Software\RegisteredApplications' -ErrorAction SilentlyContinue
+    $value=$null
+    if($registered){
+      foreach($name in $id,(Get-WingAppTitle $tool)){
+        $current=$registered.GetValue($name)
+        if($null -ne $current -and $current -ne $cap){throw "Registration already exists: $name"}
+        if($current -eq $cap){$value=$current}
+      }
+    }
     $key=Get-Item -LiteralPath "HKCU:\Software\Classes\$id\shell\open\command" -ErrorAction SilentlyContinue
-    if($value -eq $cap -and $key -and $key.GetValue('') -eq ('"'+$Aw+'" '+$tool+' "%1"')){continue}
+    if($value -eq $cap -and $key -and $key.GetValue('') -in @(('"'+$Aw+'" '+$tool+' "%1"'),('"'+$Bar+'" --wing '+$tool+' "%1"'),(Get-WingOpenCommand $tool))){continue}
     if($value -or (Test-Path -LiteralPath "HKCU:\$cap") -or (Test-Path -LiteralPath "HKCU:\Software\Classes\$id")){
       throw "Registration already exists: $id"
     }
@@ -94,4 +120,78 @@ function Remove-Integrations {
     $f=Join-Path $HomeDir ('profile-'+$layout+'.toml')
     if(Test-Path -LiteralPath $f){[IO.File]::Delete($f)}
   }
+}
+
+# One receipt per install. Only unclaimed file-system verbs are eligible.
+# A third-party handler or a later user edit always wins.
+function Notify-WingShell {
+  if(!('Wing.ShellChange' -as [type])){
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; namespace Wing { public static class ShellChange { [DllImport("shell32.dll")] public static extern void SHChangeNotify(uint e,uint f,IntPtr a,IntPtr b); } }'
+  }
+  [Wing.ShellChange]::SHChangeNotify(0x08000000,0,[IntPtr]::Zero,[IntPtr]::Zero)
+}
+function Get-FolderBase { 'HKCU:\Software\Classes' }
+function Remove-WingDefault([string]$keyPath){
+  if(!$keyPath.StartsWith('HKCU:\Software\', [StringComparison]::OrdinalIgnoreCase)){throw 'Unexpected shell key'}
+  $handle=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($keyPath.Substring(6),$true)
+  if($handle){try{$handle.DeleteValue('',$false)}finally{$handle.Dispose()}}
+}
+function Get-FolderCommand { '"'+$Bar+'" --wing files "%1\."' }
+function Set-WingFolders($c) {
+  if($c.associations -ne '1' -or $c.files -ne '1'){Undo-WingFolders;return}
+  if(!(Test-Path -LiteralPath $Bar -PathType Leaf) -or !(Test-Path -LiteralPath "$Root\files\rustyfiles.exe" -PathType Leaf)){throw 'Missing Wing folder handler'}
+  $receipt=Join-Path $HomeDir 'folder-owner.json'
+  if(Test-Path -LiteralPath $receipt){return}
+  $base=Get-FolderBase
+  $owned=@()
+  foreach($cls in 'Directory','Drive'){
+    $path="$base\$cls\shell"
+    $key=Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+    $before=if($key){$key.GetValue('',$null)}
+    if($before -and $before -notin 'none','open'){continue}
+    if(Test-Path -LiteralPath "$path\open"){continue}
+    $machine=Get-Item -LiteralPath "HKLM:\Software\Classes\$cls\shell" -ErrorAction SilentlyContinue
+    if($machine -and ($machine.GetValue('','') -notin '','open','none' -or $machine.GetSubKeyNames() -contains 'open')){continue}
+    $owned+=[ordered]@{class=$cls;hadDefault=($null -ne $before);before=$before;hadShell=($null -ne $key);hadClass=(Test-Path -LiteralPath "$base\$cls")}
+  }
+  if(!$owned.Count){return}
+  $command=Get-FolderCommand
+  Write-WingText $receipt (@{command=$command;entries=$owned}|ConvertTo-Json -Depth 4 -Compress)
+  try{
+    foreach($row in $owned){
+      $path="$base\$($row.class)\shell"
+      [void](New-Item -Path "$path\open\command" -Force)
+      Set-Item -LiteralPath "$path\open\command" -Value $command
+      Set-Item -LiteralPath $path -Value 'open'
+    }
+    Notify-WingShell
+  }catch{Undo-WingFolders;throw}
+}
+function Undo-WingFolders {
+  $receipt=Join-Path $HomeDir 'folder-owner.json'
+  if(!(Test-Path -LiteralPath $receipt)){return}
+  $saved=[IO.File]::ReadAllText($receipt)|ConvertFrom-Json
+  if($saved.command -cne (Get-FolderCommand)){throw 'Unrecognized folder owner receipt'}
+  $base=Get-FolderBase
+  foreach($row in $saved.entries){
+    if($row.class -cnotin 'Directory','Drive' -or ($row.before -and $row.before -notin 'none','open')){throw 'Invalid folder receipt'}
+    $path="$base\$($row.class)\shell"
+    $cmd=Get-Item -LiteralPath "$path\open\command" -ErrorAction SilentlyContinue
+    if(!$cmd -or $cmd.GetValue('') -cne $saved.command){continue}
+    $key=Get-Item -LiteralPath $path
+    if($key.GetValue('') -ceq 'open'){
+      if($row.hadDefault){Set-Item -LiteralPath $path -Value ([string]$row.before)}
+      else{ Remove-WingDefault $path }
+    }
+    Remove-WingDefault "$path\open\command"
+    $prune=@("$path\open\command","$path\open")
+    if(!$row.hadShell){$prune+=$path}
+    if(!$row.hadClass){$prune+="$base\$($row.class)"}
+    foreach($leaf in $prune){
+      $k=Get-Item -LiteralPath $leaf -ErrorAction SilentlyContinue
+      if($k -and !$k.SubKeyCount -and !$k.ValueCount){Remove-Item -LiteralPath $leaf -Confirm:$false}
+    }
+  }
+  [IO.File]::Delete($receipt)
+  Notify-WingShell
 }
