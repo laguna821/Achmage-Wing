@@ -1,5 +1,7 @@
 $ErrorActionPreference='Stop'
 $Root=Join-Path ([IO.Path]::GetTempPath()) ('WingVicinae-'+[guid]::NewGuid().ToString('N'))
+$TestDir=$Root
+$Root=Join-Path $TestDir '한글 경로 Ω 🪟'
 $HomeDir=$Root
 $Bar=Join-Path $Root 'smooth.exe'
 . (Join-Path $PSScriptRoot '..\installer\vicinae.ps1')
@@ -25,6 +27,13 @@ try{
   Write-WingText $p.config $raw
   Write-WingText $p.voice (@{'파일탐색기'=$p.explorer;'계산기'='my calculator.lnk'}|ConvertTo-Json)
   Sync-WingVicinae $c
+  foreach($r in Get-WingRoutes){
+    $path=Join-Path $Root ($r.name+'.lnk')
+    Assert-Vicinae (Test-WingLink $path $r) ('Unicode link '+$r.key)
+    $savedLink=[AchmageWing.Shortcut]::Read($path)
+    Assert-Vicinae ($savedLink.TargetPath -eq (Get-WingEntry $r) -and !$savedLink.Arguments -and
+      $savedLink.WorkingDirectory -eq $Root -and $savedLink.IconPath -eq (Join-Path $Root $r.ico)) ('Unicode target and icon '+$r.key)
+  }
   $first=[IO.File]::ReadAllText($p.config)
   $ep=($first|ConvertFrom-Json -AsHashtable).providers.applications.entrypoints
   Assert-Vicinae ($ep.Count -eq 16 -and $ep['win32:aumid:microsoft.windows.explorer'].enabled -eq $false) 'Seven Wing and nine builtin entries'
@@ -51,7 +60,7 @@ try{
   Assert-Vicinae ([IO.File]::ReadAllText($p.config) -ceq $raw.Replace('personal','new')) 'Existing settings and subsequent edits'
 }finally{
   $base=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
-  $full=[IO.Path]::GetFullPath($Root)
+  $full=[IO.Path]::GetFullPath($TestDir)
   if([IO.Path]::GetDirectoryName($full) -eq $base -and [IO.Path]::GetFileName($full) -match '^WingVicinae-[a-f0-9]{32}$'){
     Remove-Item -LiteralPath $full -Recurse -Force
   }

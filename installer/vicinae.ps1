@@ -24,32 +24,102 @@ function Get-VicinaeFiles {
   }
 }
 function Get-WingEntry($route){Join-Path $Root ('launchers\'+$route.app+'.exe')}
-function Test-WingLink($wsh,$path,$route){
+# WScript.Shell can convert a link filename through the active ANSI code page.
+# Use the wide Shell interface for the link metadata and IPersistFile for its path.
+function Initialize-WingShortcuts {
+  if('AchmageWing.Shortcut' -as [type]){return}
+  Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+namespace AchmageWing {
+  [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+  internal class ShellLink {}
+  [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  internal interface IShellLinkW {
+    void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder value, int size, IntPtr findData, uint flags);
+    void GetIDList(out IntPtr idList);
+    void SetIDList(IntPtr idList);
+    void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder value, int size);
+    void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string value);
+    void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder value, int size);
+    void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string value);
+    void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder value, int size);
+    void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string value);
+    void GetHotkey(out ushort key);
+    void SetHotkey(ushort key);
+    void GetShowCmd(out int value);
+    void SetShowCmd(int value);
+    void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int size, out int index);
+    void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
+    void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved);
+    void Resolve(IntPtr window, uint flags);
+    void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
+  }
+  public sealed class Shortcut {
+    public string TargetPath, Arguments, Description, WorkingDirectory, IconPath;
+    public static Shortcut Read(string path) {
+      var link = (IShellLinkW)new ShellLink();
+      try {
+        ((IPersistFile)link).Load(path, 0);
+        var result = new Shortcut();
+        var buf = new StringBuilder(32768);
+        link.GetPath(buf, buf.Capacity, IntPtr.Zero, 4);
+        result.TargetPath = buf.ToString();
+        link.GetArguments(buf.Clear(), buf.Capacity);
+        result.Arguments = buf.ToString();
+        link.GetDescription(buf.Clear(), buf.Capacity);
+        result.Description = buf.ToString();
+        link.GetWorkingDirectory(buf.Clear(), buf.Capacity);
+        result.WorkingDirectory = buf.ToString();
+        link.GetIconLocation(buf.Clear(), buf.Capacity, out int index);
+        result.IconPath = buf.ToString();
+        return result;
+      } finally { Marshal.FinalReleaseComObject(link); }
+    }
+    public static void Write(string path, string exe, string root, string icon) {
+      var link = (IShellLinkW)new ShellLink();
+      try {
+        link.SetPath(exe);
+        link.SetDescription("Achmage Wing");
+        link.SetWorkingDirectory(root);
+        link.SetIconLocation(icon, 0);
+        ((IPersistFile)link).Save(path, true);
+      } finally { Marshal.FinalReleaseComObject(link); }
+    }
+  }
+}
+'@
+}
+function Test-WingLink($path,$route){
   if(!(Test-Path -LiteralPath $path -PathType Leaf)){return $false}
   if([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint){return $false}
-  $l=$wsh.CreateShortcut($path)
+  Initialize-WingShortcuts
+  try{$l=[AchmageWing.Shortcut]::Read($path)}catch{return $false}
   return ($l.Description -ceq 'Achmage Wing' -and (
     ($l.TargetPath -eq (Get-WingEntry $route) -and !$l.Arguments) -or
     ($l.TargetPath -eq $Bar -and $l.Arguments -ceq ('--wing '+$route.cmd))))
 }
-function New-WingLink($wsh,$path,$route){
+function New-WingLink($path,$route){
   $exe=Get-WingEntry $route
   if(!(Test-Path -LiteralPath $exe -PathType Leaf)){return $false}
-  if(Test-Path -LiteralPath $path){
-    if(!(Test-WingLink $wsh $path $route)){return $false}
-    if($wsh.CreateShortcut($path).TargetPath -eq $exe){return $true}
+  Initialize-WingShortcuts
+  $replace=Test-Path -LiteralPath $path
+  if($replace){
+    if(!(Test-WingLink $path $route)){return $false}
+    if([AchmageWing.Shortcut]::Read($path).TargetPath -eq $exe){return $true}
   }
-  if(!(Test-Path -LiteralPath $path) -or (Test-WingLink $wsh $path $route)){
-    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
-    $l=$wsh.CreateShortcut($path)
-    $l.TargetPath=$exe
-    $l.Arguments=''
-    $l.Description='Achmage Wing'
-    $l.WorkingDirectory=$Root
-    $l.IconLocation=(Join-Path $Root $route.ico)+',0'
-    $l.Save()
-  }
-  Test-WingLink $wsh $path $route
+  $folder=[IO.Path]::GetDirectoryName($path)
+  [void][IO.Directory]::CreateDirectory($folder)
+  $tmp=Join-Path $folder ('Wing-'+[guid]::NewGuid().ToString('N')+'.lnk')
+  try{
+    [AchmageWing.Shortcut]::Write($tmp,$exe,$Root,(Join-Path $Root $route.ico))
+    if(!(Test-WingLink $tmp $route)){return $false}
+    if($replace -and !(Test-WingLink $path $route)){return $false}
+    [IO.File]::Move($tmp,$path,$replace)
+  }finally{if([IO.File]::Exists($tmp)){[IO.File]::Delete($tmp)}}
+  Test-WingLink $path $route
 }
 # Keep the original JSONC, including comments outside the applications list.
 # The receipt records only owned entries. No launcher history or database is read.
@@ -145,12 +215,11 @@ function Sync-WingVicinae($c){
           else{@{root=$Root;entries=@{};aliases=@{};links=@{}}}
   if($record.root -ne $Root){throw 'Vicinae integration belongs to another Wing installation'}
   $routes=Get-WingRoutes
-  $wsh=New-Object -ComObject WScript.Shell
   $changes=[ordered]@{};$voiceTargets=[ordered]@{};$keep=@{}
   foreach($route in $routes){
     $path=Join-Path $p.links ($route.name+'.lnk')
     if(!$active -or $c[$route.key] -ne '1' -or !(Test-Path -LiteralPath (Join-Path $Root $route.ico) -PathType Leaf)){continue}
-    if(!(New-WingLink $wsh $path $route)){continue}
+    if(!(New-WingLink $path $route)){continue}
     $keep[$route.cmd]=$true
     $record.links[$route.cmd]=$true
     if(!$p.installed){continue}
@@ -192,7 +261,7 @@ function Sync-WingVicinae($c){
     foreach($route in $routes){
       if(!$record.links[$route.cmd] -or $keep[$route.cmd]){continue}
       $path=Join-Path $p.links ($route.name+'.lnk')
-      if(Test-WingLink $wsh $path $route){[IO.File]::Delete($path)}
+      if(Test-WingLink $path $route){[IO.File]::Delete($path)}
       $record.links.Remove($route.cmd)
     }
     if($active){Write-WingText $p.receipt (ConvertTo-Json -InputObject $record -Depth 30 -Compress)}

@@ -35,7 +35,6 @@ $cfg=Read-Options
 if($cfg.scope -ne (Get-Scope) -or $cfg.associations -ne '1'){throw 'Use an active full-integration profile'}
 if($cfg.login -eq '1' -and (Get-RunValue 'AchmageWing') -ne ('"'+$Bar+'" --wing start')){throw 'Startup entry missing'}
 $v=Get-VicinaeFiles
-$ws=New-Object -ComObject WScript.Shell
 $inventory=Get-Content -LiteralPath "$install\inventory.json" -Raw|ConvertFrom-Json -AsHashtable
 $ids=@()
 if($RequireVicinae){
@@ -48,8 +47,8 @@ foreach($r in Get-WingRoutes){
   $entry=Get-WingEntry $r
   $lnk=Join-Path $v.links ($r.name+'.lnk')
   if($cfg[$r.key] -ne '1'){throw ('Disabled in full-install test: '+$r.key)}
-  if(!(Test-WingLink $ws $lnk $r)){throw ('Missing shortcut for '+$r.key)}
-  $link=$ws.CreateShortcut($lnk)
+  if(!(Test-WingLink $lnk $r)){throw ('Missing shortcut for '+$r.key)}
+  $link=[AchmageWing.Shortcut]::Read($lnk)
   if($link.TargetPath -ne $entry -or $link.Arguments){throw ('Stale shortcut for '+$r.key)}
   if($RequireVicinae -and $ids -notcontains ('applications:win32:'+$entry.ToLowerInvariant())){throw ('Not indexed: '+$r.key)}
   foreach($rel in ('launchers/'+$r.app+'.exe'),($r.ico.Replace('\','/'))){
