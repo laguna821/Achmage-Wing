@@ -90,7 +90,7 @@ $script:Choice['.txt']='Later.Name'
 $script:Choice['.docx']='Word.Document.12'
 Write-WingText $IeumExe 'fixture'
 Save-Choices
-$both=Get-Content $TypeReceipt -Raw|ConvertFrom-Json -AsHashtable
+$both=Get-Content $TypeReceipt -Raw|ConvertFrom-WingJson
 Assert-Wing ($both.Count -eq 41 -and $both['.txt'] -ceq 'Old.Editor' -and $both['.docx'] -ceq 'Word.Document.12') 'add 32 new types without replacing nine earlier defaults'
 Assert-Wing ((Get-WingOpenCommand 'ieum') -ceq ('"'+$IeumExe+'" "%1"')) 'quote the fixed office executable and file argument'
 Assert-Wing ((Test-WingFileTool @{associations='1'} 'ieum') -and !(Test-WingFileTool @{associations='0'} 'ieum')) 'office follows the association toggle'

@@ -3,11 +3,11 @@ Unicode True
 !include x64.nsh
 !include LogicLib.nsh
 !ifndef VERSION
-!define VERSION "1.2.0"
+!define VERSION "1.3.0"
 !endif
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AchmageWing"
 Name "Achmage Wing"
-VIProductVersion "1.2.0.0"
+VIProductVersion "1.3.0.0"
 VIAddVersionKey /LANG=1033 "ProductName" "Achmage Wing"
 VIAddVersionKey /LANG=1033 "FileDescription" "Achmage Wing Setup for Windows x64"
 VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
@@ -67,6 +67,7 @@ Function .onInit
     ${AndIf} $OldVersion != "1.1.2"
     ${AndIf} $OldVersion != "1.1.3"
     ${AndIf} $OldVersion != "1.2.0"
+    ${AndIf} $OldVersion != "1.3.0"
       Abort "Unsupported Wing version."
     ${EndIf}
     StrCpy $WasUpgrade "1"

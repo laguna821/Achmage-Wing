@@ -88,7 +88,7 @@ function Get-WingTaskManagerState {
   $label=if($present){if($ours){'Argus (Wing)'}else{'Argus (external)'}}elseif($handler){'other or incomplete'}else{'Windows'}
   [pscustomobject]@{Owner=$owner;Route=$ours;Service=$managed;Ready=$present;Folder=$path;Label=$label;Conflict=([bool]$handler -and !$matchesRoute)}
 }
-function Sync-WingMachine([bool]$Maintenance,[bool]$Argus){
+function Sync-WingMachine([bool]$Maintenance,[bool]$Argus,[ValidateSet('keep','vendors-on','vendors-off')][string]$Vendor='keep',[ValidateSet('keep','normal','saver','extreme')][string]$Edge='keep'){
   $state=Get-WingTaskManagerState
   $keeper=if($Maintenance -and !(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue)){'install'}else{'skip'}
   $route='keep'
@@ -101,12 +101,13 @@ function Sync-WingMachine([bool]$Maintenance,[bool]$Argus){
     }
     if($state.Conflict){$route='keep'}
   }elseif($state.Route -or $state.Service){$route='restore'}
-  if($keeper -ne 'skip' -or $route -ne 'keep'){
+  if($keeper -ne 'skip' -or $route -ne 'keep' -or $Vendor -ne 'keep' -or $Edge -ne 'keep'){
     $exe=Join-Path $Root 'wing-setup.exe'
     $hash=([IO.File]::ReadAllText((Join-Path $Root 'inventory.json'))|ConvertFrom-Json).'wing-setup.exe'
     if(!$hash -or (Get-WingSha256 $exe) -ine $hash){throw 'Wing setup integrity check failed'}
     $caller=[Diagnostics.Process]::GetCurrentProcess()
     $params=@($keeper,$route,$state.Owner,$caller.Id,$caller.StartTime.ToFileTimeUtc())
+    if($Vendor -ne 'keep' -or $Edge -ne 'keep'){$params+=@($Vendor,$Edge)}
     $run=Start-Process -FilePath $exe -Verb RunAs -WindowStyle Hidden -ArgumentList $params -PassThru
     try{$run.WaitForExit();if($run.ExitCode -ne 0){throw "Wing integration incomplete ($($run.ExitCode)). Run aw status."}}
     finally{$run.Dispose();$caller.Dispose()}
@@ -116,7 +117,7 @@ function Sync-WingMachine([bool]$Maintenance,[bool]$Argus){
   if($Argus -and !$state.Ready){throw 'Task Manager registration unavailable. Existing handler retained.'}
   if(!$Argus -and ($state.Route -or $state.Service)){throw 'Task Manager restore pending. Retaining the installation.'}
 }
-function Enable-WingMaintenance {
+function Enable-WingMaintenance([ValidateSet('keep','vendors-on')][string]$Vendor='keep') {
   if(!$cfg){throw 'No Wing profile'}
   Repair-WingOpenCommands $cfg
   $search=$cfg.files -eq '1' -and $cfg.name_index -eq '1' -and $cfg.menu -eq '1' -and $cfg.bar -eq '1'
@@ -125,7 +126,12 @@ function Enable-WingMaintenance {
     try{Initialize-WingCloudNames; & $Aw __probe; $ready=$LASTEXITCODE -eq 0}
     catch{Write-Warning $_.Exception.Message}
   }
-  Sync-WingMachine $search ($cfg.argus -eq '1')
+  $modeFile=Join-Path $HomeDir 'power-mode'
+  $edge='keep'
+  if(!(Test-Path -LiteralPath $modeFile)){$edge='saver'}
+  Sync-WingMachine $search ($cfg.argus -eq '1') $Vendor $edge
+  if($edge -eq 'saver'){& "$Root\power.ps1" -Action initialize | Out-Null}
+  if($Vendor -eq 'vendors-on'){& "$Root\power.ps1" -Action record-vendors | Out-Null}
   if(!$search){return}
   if(!$ready){throw 'RustyFiles search not ready. Existing search retained.'}
   & $Aw __reduce
@@ -151,7 +157,7 @@ function Show-WingDashboard {
   Add-Type -AssemblyName System.Drawing
   [Windows.Forms.Application]::EnableVisualStyles()
   $form=New-Object Windows.Forms.Form
-  $form.Text='Achmage Wing 1.2.0  ·  자원 관리'
+  $form.Text='Achmage Wing 1.3.0  ·  자원 관리'
   $form.StartPosition='CenterScreen'; $form.AutoScaleMode='Dpi'
   $form.Font=New-Object Drawing.Font('Malgun Gothic',10)
   $form.ClientSize=New-Object Drawing.Size(790,650)
@@ -205,7 +211,7 @@ function Show-WingDashboard {
   }
   $x=18
   $y=492
-  foreach($pair in @(@('시스템 다이어트','diet'),@('메모리 추세','insights'),@('안전 정리','optimize'),@('150초 측정','benchmark'),@('검색 복원','restore search'),@('자동 정리 끄기','__pause-health'),@('자동 정리 켜기','__resume-health'),@('Argus','monitor'),@('사용자 정리','optimize user'),@('관리자 설정 완료','finish'),@('호환성 복구 설정','finish-pca'))){
+  foreach($pair in @(@('메모리 절약','power panel'),@('시스템 다이어트','diet'),@('메모리 추세','insights'),@('안전 정리','optimize'),@('150초 측정','benchmark'),@('검색 복원','restore search'),@('자동 정리 끄기','__pause-health'),@('자동 정리 켜기','__resume-health'),@('Argus','monitor'),@('사용자 정리','optimize user'),@('관리자 설정 완료','finish'),@('호환성 복구 설정','finish-pca'))){
     if($x -gt 760){$x=18;$y+=45}
     $b=New-Object Windows.Forms.Button;$b.Text=$pair[0];$b.Tag=$pair[1];$b.SetBounds($x,$y,122,37);$x+=126;$b.Anchor='Bottom,Left'
     $b.add_Click({

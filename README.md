@@ -1,8 +1,24 @@
 # Achmage Wing
 
-**[Windows 11 x64 설치 파일 다운로드 · v1.2.0](https://github.com/laguna821/Achmage-Wing/releases/download/v1.2.0/Achmage-Wing-Setup-1.2.0-x64.exe)** · [English](README.en.md) · [검증 기준](docs/acceptance.md) · [라이선스와 출처](THIRD-PARTY-NOTICES.md)
+**[Windows 11 x64 설치 파일 다운로드 · v1.3.0](https://github.com/laguna821/Achmage-Wing/releases/download/v1.3.0/Achmage-Wing-Setup-1.3.0-x64.exe)** · [English](README.en.md) · [검증 기준](docs/acceptance.md) · [라이선스와 출처](THIRD-PARTY-NOTICES.md)
 
-작업표시줄, 창 배치, 파일 검색과 기본 앱을 한 곳에서 설정합니다. 설치할 때 원하는 항목만 선택하세요. 이음오피스와 Vicinae는 별도 설치된 경우에 연동됩니다. 1.2.0 설치 파일은 1.0.0-dev.1, 1.0.0, 1.1.0, 1.1.1, 1.1.2, 1.1.3에서 설정을 유지한 채 업데이트할 수 있습니다. 설치 파일은 코드 서명이 없으며 [릴리스](https://github.com/laguna821/Achmage-Wing/releases/tag/v1.2.0)의 SHA256SUMS로 다운로드를 확인할 수 있습니다.
+작업표시줄, 창 배치, 파일 검색과 기본 앱을 한 곳에서 설정합니다. 설치할 때 원하는 항목만 선택하세요. 이음오피스와 Vicinae는 별도 설치된 경우에 연동됩니다. 1.3.0 설치 파일은 1.0.0-dev.1, 1.0.0, 1.1.0, 1.1.1, 1.1.2, 1.1.3, 1.2.0에서 설정을 유지한 채 업데이트할 수 있습니다. 설치 파일은 코드 서명이 없으며 [릴리스](https://github.com/laguna821/Achmage-Wing/releases/tag/v1.3.0)의 SHA256SUMS로 다운로드를 확인할 수 있습니다.
+
+## 메모리 절약
+
+Smooth 설정에서 **절약**을 선택하거나 터미널에서 `aw power panel`을 실행합니다. `aw power status`로 적용 상태를 확인합니다.
+
+|모드|검색 전용 실행 종료|캐시당 썸네일 상한|지원되는 Edge 프로필의 비활성 탭|
+|---|---|---|---|
+|`normal` 일반|10분|앱 설정|기존 설정|
+|`saver` 절약 · 기본|3분|32 MiB|5분|
+|`extreme` 최대|1분|8 MiB|30초|
+
+`aw power saver`처럼 바꿉니다. 절약·최대 모드에서는 RustyFiles가 첫 검색 때 저장된 색인을 읽어 처음에 잠시 늦을 수 있습니다. 마지막 창을 닫으면 파일 작업을 마친 뒤 종료합니다. 새 설정은 다음 앱 실행부터 반영됩니다. Edge [절전 탭 정책](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-browser-policies/sleepingtabstimeout)은 Microsoft 개인 계정으로 로그인한 프로필에 적용되지 않습니다. 기존 관리 정책을 덮어쓰지 않습니다.
+
+제조사 옵션은 `aw power vendors-on`에서 선택합니다. NVIDIA 녹화 설정, AMD StartDVR 자동 실행, HP Touchpoint Analytics 자동 시작과 MuseHub 로그인 실행을 대상으로 합니다. HP 분석 서비스는 수동 시작으로 변경하며 그래픽 드라이버는 유지합니다. 컴퓨터 전체의 시작 설정이나 보호된 정책 변경 시 Windows 승인이 필요합니다. `aw power vendors-off`로 제조사 설정만, `aw power restore`로 절약 설정 전체를 복원합니다. 이후 사용자가 바꾼 값은 보존합니다.
+
+`aw memory report`는 실시간 메모리와 감시 대상 핸들 증가를 표시합니다. 5분마다 같은 수의 핸들이 12회 연속 늘면 종류를 확인합니다. `aw memory recover`는 실행 중인 감시기에 안전 조건 재확인을 요청합니다. Dropbox 자동 복구는 `aw care auto-on`을 선택한 경우에만 동작합니다. 동기화 유휴, 입력 없음 10분, 조용한 입출력 2분, 8시간 재실행 간격, 서명 및 창 상태를 확인합니다. 절약 모드에서는 3시간 이상 관찰한 본체의 전용 RAM이 800 MiB 이상이고 초기 대비 256 MiB 이상 증가가 유지될 때도 검사합니다. 앱을 강제로 종료하거나 대기 메모리를 비우지 않습니다.
 
 ## 두 모니터에서 창 넘기기
 

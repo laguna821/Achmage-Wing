@@ -170,7 +170,7 @@ def build_setup_helper(payload):
         src = Path(temp) / "WingSetup.cs"
         src.write_text(code, encoding="utf-8-sig")
         subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64",
-                        "/optimize+", "/warnaserror+", "/out:" + str(payload / "wing-setup.exe"),
+                        "/optimize+", "/warnaserror+", "/reference:System.ServiceProcess.dll", "/reference:Microsoft.CSharp.dll", "/out:" + str(payload / "wing-setup.exe"),
                         str(src)], check=True)
 
 def assemble(launcher, components, artifacts):

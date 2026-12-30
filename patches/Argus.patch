@@ -1,12 +1,13 @@
 diff --git a/locales/ar-SA/performance.json b/locales/ar-SA/performance.json
-index 0c8a200..ca0ad6e 100644
+index 0c8a200..db3620e 100644
 --- a/locales/ar-SA/performance.json
 +++ b/locales/ar-SA/performance.json
-@@ -295,6 +295,54 @@
+@@ -295,6 +295,55 @@
      }
    },
    "memory": {
 +    "wing": {
++      "periodic": "Periodic handle growth · observing",
 +      "snapshot": "RAMMap snapshot",
 +      "detailsHint": "See Details for file and driver groups",
 +      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
@@ -58,14 +59,15 @@ index 0c8a200..ca0ad6e 100644
      "usage": "استخدام الذاكرة",
      "legendInUse": "قيد الاستخدام {value}",
 diff --git a/locales/de-DE/performance.json b/locales/de-DE/performance.json
-index 7f3b3e1..a0e0823 100644
+index 7f3b3e1..e40ee0e 100644
 --- a/locales/de-DE/performance.json
 +++ b/locales/de-DE/performance.json
-@@ -279,6 +279,54 @@
+@@ -279,6 +279,55 @@
      }
    },
    "memory": {
 +    "wing": {
++      "periodic": "Periodic handle growth · observing",
 +      "snapshot": "RAMMap snapshot",
 +      "detailsHint": "See Details for file and driver groups",
 +      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
@@ -117,14 +119,15 @@ index 7f3b3e1..a0e0823 100644
      "usage": "Speichernutzung",
      "legendInUse": "In Verwendung {value}",
 diff --git a/locales/en-US/performance.json b/locales/en-US/performance.json
-index fbe20a1..9dfd115 100644
+index fbe20a1..607035e 100644
 --- a/locales/en-US/performance.json
 +++ b/locales/en-US/performance.json
-@@ -279,6 +279,54 @@
+@@ -279,6 +279,55 @@
      }
    },
    "memory": {
 +    "wing": {
++      "periodic": "Periodic handle growth · observing",
 +      "snapshot": "RAMMap snapshot",
 +      "detailsHint": "See Details for file and driver groups",
 +      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
@@ -176,14 +179,15 @@ index fbe20a1..9dfd115 100644
      "usage": "Memory usage",
      "legendInUse": "In use {value}",
 diff --git a/locales/es-ES/performance.json b/locales/es-ES/performance.json
-index ba0b567..8f15af0 100644
+index ba0b567..bad3f14 100644
 --- a/locales/es-ES/performance.json
 +++ b/locales/es-ES/performance.json
-@@ -283,6 +283,54 @@
+@@ -283,6 +283,55 @@
      }
    },
    "memory": {
 +    "wing": {
++      "periodic": "Periodic handle growth · observing",
 +      "snapshot": "RAMMap snapshot",
 +      "detailsHint": "See Details for file and driver groups",
 +      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
@@ -235,14 +239,15 @@ index ba0b567..8f15af0 100644
      "usage": "Uso de memoria",
      "legendInUse": "En uso {value}",
 diff --git a/locales/fr-FR/performance.json b/locales/fr-FR/performance.json
-index b74da67..ebd3796 100644
+index b74da67..1e0c863 100644
 --- a/locales/fr-FR/performance.json
 +++ b/locales/fr-FR/performance.json
-@@ -283,6 +283,54 @@
+@@ -283,6 +283,55 @@
      }
    },
    "memory": {
 +    "wing": {
++      "periodic": "Periodic handle growth · observing",
 +      "snapshot": "RAMMap snapshot",
 +      "detailsHint": "See Details for file and driver groups",
 +      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
@@ -294,14 +299,15 @@ index b74da67..ebd3796 100644
      "usage": "Utilisation de la mémoire",
      "legendInUse": "En cours d’utilisation {value}",
 diff --git a/locales/he-IL/performance.json b/locales/he-IL/performance.json
-index 1db1c41..8372b8d 100644
+index 1db1c41..5b1d5ab 100644
 --- a/locales/he-IL/performance.json
 +++ b/locales/he-IL/performance.json
-@@ -283,6 +283,54 @@
+@@ -283,6 +283,55 @@
      }
    },
    "memory": {
 +    "wing": {
++      "periodic": "Periodic handle growth · observing",
 +      "snapshot": "RAMMap snapshot",
 +      "detailsHint": "See Details for file and driver groups",
 +      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
@@ -353,14 +359,15 @@ index 1db1c41..8372b8d 100644
      "usage": "שימוש בזיכרון",
      "legendInUse": "בשימוש {value}",
 diff --git a/locales/it-IT/performance.json b/locales/it-IT/performance.json
-index c091b67..184f395 100644
+index c091b67..6628737 100644
 --- a/locales/it-IT/performance.json
 +++ b/locales/it-IT/performance.json
-@@ -283,6 +283,54 @@
+@@ -283,6 +283,55 @@
      }
    },
    "memory": {
 +    "wing": {
++      "periodic": "Periodic handle growth · observing",
 +      "snapshot": "RAMMap snapshot",
 +      "detailsHint": "See Details for file and driver groups",
 +      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
@@ -412,14 +419,15 @@ index c091b67..184f395 100644
      "usage": "Utilizzo memoria",
      "legendInUse": "In uso {value}",
 diff --git a/locales/ja-JP/performance.json b/locales/ja-JP/performance.json
-index 9b159a8..803ffde 100644
+index 9b159a8..60447e9 100644
 --- a/locales/ja-JP/performance.json
 +++ b/locales/ja-JP/performance.json
-@@ -275,6 +275,54 @@
+@@ -275,6 +275,55 @@
      }
    },
    "memory": {
 +    "wing": {
++      "periodic": "Periodic handle growth · observing",
 +      "snapshot": "RAMMap snapshot",
 +      "detailsHint": "See Details for file and driver groups",
 +      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
@@ -471,14 +479,15 @@ index 9b159a8..803ffde 100644
      "usage": "メモリ使用量",
      "legendInUse": "使用中 {value}",
 diff --git a/locales/ko-KR/performance.json b/locales/ko-KR/performance.json
-index e4f1c9c..fe2aa34 100644
+index e4f1c9c..eff388d 100644
 --- a/locales/ko-KR/performance.json
 +++ b/locales/ko-KR/performance.json
-@@ -267,6 +267,54 @@
+@@ -267,6 +267,55 @@
      }
    },
    "memory": {
 +    "wing": {
++      "periodic": "규칙적으로 증가한 핸들 · 관찰 중",
 +      "snapshot": "RAMMap 별도 측정",
 +      "detailsHint": "세부 정보에서 파일과 드라이버별 보기",
 +      "importHint": "측정 파일을 열려면 aw ram detail \"파일.rmp\"를 실행하세요.",
@@ -507,7 +516,7 @@ index e4f1c9c..fe2aa34 100644
 +      "paged": "RAM에 있는 페이징 풀",
 +      "system": "시스템 캐시·코드·드라이버",
 +      "modified": "수정된 페이지",
-+      "other": "공유·미분류",
++      "other": "공유 페이지·시스템 잔여분",
 +      "handles": "전체 핸들",
 +      "alerts": "확인 대상",
 +      "processes": "프로세스",
@@ -524,20 +533,21 @@ index e4f1c9c..fe2aa34 100644
 +      "top": "핸들 상위 프로세스",
 +      "history": "최근 변화와 정리 결과",
 +      "stale": "Wing의 최신 측정값을 기다리는 중입니다.",
-+      "note": "전용 합계 밖에는 공유 페이지와 페이지 테이블 등이 포함됩니다. 압축 메모리는 다시 더하지 않으며 대기 메모리는 사용 가능에 포함합니다."
++      "note": "잔여분에는 여러 앱이 함께 쓰는 DLL과 페이지 테이블 등이 포함됩니다. 전부 회수할 수 있는 양은 아닙니다. 대기 메모리는 이미 사용 가능 용량에 포함됩니다."
 +    },
      "sub": "{used} / {total} {unit} ({percent}%)",
      "usage": "메모리 사용량",
      "legendInUse": "사용 중 {value}",
 diff --git a/locales/pt-BR/performance.json b/locales/pt-BR/performance.json
-index fc0bb45..8ca6872 100644
+index fc0bb45..482be85 100644
 --- a/locales/pt-BR/performance.json
 +++ b/locales/pt-BR/performance.json
-@@ -283,6 +283,54 @@
+@@ -283,6 +283,55 @@
      }
    },
    "memory": {
 +    "wing": {
++      "periodic": "Periodic handle growth · observing",
 +      "snapshot": "RAMMap snapshot",
 +      "detailsHint": "See Details for file and driver groups",
 +      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
@@ -589,14 +599,15 @@ index fc0bb45..8ca6872 100644
      "usage": "Uso de memória",
      "legendInUse": "Em uso {value}",
 diff --git a/locales/ru-RU/performance.json b/locales/ru-RU/performance.json
-index 012b32d..81246da 100644
+index 012b32d..fd0f41e 100644
 --- a/locales/ru-RU/performance.json
 +++ b/locales/ru-RU/performance.json
-@@ -287,6 +287,54 @@
+@@ -287,6 +287,55 @@
      }
    },
    "memory": {
 +    "wing": {
++      "periodic": "Periodic handle growth · observing",
 +      "snapshot": "RAMMap snapshot",
 +      "detailsHint": "See Details for file and driver groups",
 +      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
@@ -648,14 +659,15 @@ index 012b32d..81246da 100644
      "usage": "Использование памяти",
      "legendInUse": "Используется {value}",
 diff --git a/locales/tr-TR/performance.json b/locales/tr-TR/performance.json
-index 12b4707..7d1a619 100644
+index 12b4707..f2d09cb 100644
 --- a/locales/tr-TR/performance.json
 +++ b/locales/tr-TR/performance.json
-@@ -279,6 +279,54 @@
+@@ -279,6 +279,55 @@
      }
    },
    "memory": {
 +    "wing": {
++      "periodic": "Periodic handle growth · observing",
 +      "snapshot": "RAMMap snapshot",
 +      "detailsHint": "See Details for file and driver groups",
 +      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
@@ -707,14 +719,15 @@ index 12b4707..7d1a619 100644
      "usage": "Bellek kullanımı",
      "legendInUse": "Kullanımda {value}",
 diff --git a/locales/uk-UA/performance.json b/locales/uk-UA/performance.json
-index 1f39413..62e1794 100644
+index 1f39413..54afa50 100644
 --- a/locales/uk-UA/performance.json
 +++ b/locales/uk-UA/performance.json
-@@ -287,6 +287,54 @@
+@@ -287,6 +287,55 @@
      }
    },
    "memory": {
 +    "wing": {
++      "periodic": "Periodic handle growth · observing",
 +      "snapshot": "RAMMap snapshot",
 +      "detailsHint": "See Details for file and driver groups",
 +      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
@@ -766,14 +779,15 @@ index 1f39413..62e1794 100644
      "usage": "Використання пам’яті",
      "legendInUse": "Використовується {value}",
 diff --git a/locales/zh-CN/performance.json b/locales/zh-CN/performance.json
-index 87b5bc0..da96b06 100644
+index 87b5bc0..a354545 100644
 --- a/locales/zh-CN/performance.json
 +++ b/locales/zh-CN/performance.json
-@@ -267,6 +267,54 @@
+@@ -267,6 +267,55 @@
      }
    },
    "memory": {
 +    "wing": {
++      "periodic": "Periodic handle growth · observing",
 +      "snapshot": "RAMMap snapshot",
 +      "detailsHint": "See Details for file and driver groups",
 +      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
@@ -825,14 +839,15 @@ index 87b5bc0..da96b06 100644
      "usage": "内存使用量",
      "legendInUse": "使用中 {value}",
 diff --git a/locales/zh-TW/performance.json b/locales/zh-TW/performance.json
-index 6448890..741949d 100644
+index 6448890..3519adc 100644
 --- a/locales/zh-TW/performance.json
 +++ b/locales/zh-TW/performance.json
-@@ -267,6 +267,54 @@
+@@ -267,6 +267,55 @@
      }
    },
    "memory": {
 +    "wing": {
++      "periodic": "Periodic handle growth · observing",
 +      "snapshot": "RAMMap snapshot",
 +      "detailsHint": "See Details for file and driver groups",
 +      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
@@ -919,10 +934,10 @@ index e86be2d..60448b1 100644
      }
 diff --git a/src-gpui/src/frontend/pages/performance/memory/wing.rs b/src-gpui/src/frontend/pages/performance/memory/wing.rs
 new file mode 100644
-index 0000000..8a88119
+index 0000000..b32862a
 --- /dev/null
 +++ b/src-gpui/src/frontend/pages/performance/memory/wing.rs
-@@ -0,0 +1,437 @@
+@@ -0,0 +1,455 @@
 +//! Read-only view of Wing's user-session sample. No kernel query or disk I/O
 +//! runs on the UI thread. The file is never used as a command channel.
 +use super::*;
@@ -980,7 +995,11 @@ index 0000000..8a88119
 +        return None;
 +    }
 +    let v: Value = serde_json::from_slice(&bytes).ok()?;
-+    valid(&v, now())?;
++    if file == "ram-detail.json" {
++        verified_map(&v, now())?;
++    } else {
++        valid(&v, now())?;
++    }
 +    Some(Arc::new(v))
 +}
 +fn sample(cx: &mut Context<Desktop>, snapshot: bool) -> Option<Arc<Value>> {
@@ -998,7 +1017,15 @@ index 0000000..8a88119
 +        cache.busy = true;
 +        let task = cx
 +            .background_executor()
-+            .spawn(async move { read_sample(file) });
++            .spawn(async move {
++                let primary = read_sample(file);
++                if snapshot {
++                    primary
++                } else {
++                    primary.into_iter().chain(read_sample("history/live.json"))
++                        .max_by_key(|v| v["time"].as_u64())
++                }
++            });
 +        cx.spawn(async move |this, cx| {
 +            let next = task.await;
 +            if let Ok(mut c) = state.lock() {
@@ -1268,6 +1295,12 @@ index 0000000..8a88119
 +            msg("alerts"),
 +            number(&v["count"])
 +        );
++        for row in entries(&v["trends"]).take(if detail { 8 } else { 2 }) {
++            if let (Some(delta), Some(count)) = (row["step"].as_u64(), row["intervals"].as_u64()) {
++                body = body.child(format!("{}   ·   {}   ·   +{} / 5 min × {}",
++                    msg("periodic"), owner(row), delta, count));
++            }
++        }
 +        if v["paused"] == true {
 +            summary.push_str(&format!("   ·   {}", msg("paused")));
 +        }
@@ -1360,3 +1393,25 @@ index 0000000..8a88119
 +        assert!(valid(&v, 112).is_none());
 +    }
 +}
+diff --git a/src-gpui/src/shell/main_wndproc.rs b/src-gpui/src/shell/main_wndproc.rs
+index 12452d8..65aa0a3 100644
+--- a/src-gpui/src/shell/main_wndproc.rs
++++ b/src-gpui/src/shell/main_wndproc.rs
+@@ -473,7 +473,16 @@ pub(super) unsafe extern "system" fn procedure(
+         if message == WM_CLOSE {
+             let settings = app.settings().get();
+             let takes = settings.closing_takes();
+-            if settings.close_to_tray {
++            // Respect independent Argus installs and active user-configured monitoring.
++            let wing_saver = std::env::var_os("LOCALAPPDATA")
++                .map(std::path::PathBuf::from)
++                .and_then(|p| std::fs::read_to_string(p.join("Achmage/Wing/power-mode")).ok())
++                .is_some_and(|v| matches!(v.trim(), "saver" | "extreme"))
++                && (std::env::var_os("WING_DATA").is_some()
++                    || std::env::current_exe().is_ok_and(|p| p.components().any(|c| {
++                        c.as_os_str().to_string_lossy().eq_ignore_ascii_case("Achmage Wing")
++                    })));
++            if settings.close_to_tray && (!wing_saver || takes.any()) {
+                 if let Some(window) = app.get_window("main") {
+                     hide_main(&window);
+                 }

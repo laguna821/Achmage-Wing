@@ -1,5 +1,5 @@
 diff --git a/crates/rf-app/src/folder_view.rs b/crates/rf-app/src/folder_view.rs
-index 19c5240b738300c609129cd26c678a2c9916d66a..b40d60d266a32d71e8c8d3946db5f7792b22d21e 100644
+index 19c5240..f3c850c 100644
 --- a/crates/rf-app/src/folder_view.rs
 +++ b/crates/rf-app/src/folder_view.rs
 @@ -4124,7 +4124,6 @@ impl FolderView {
@@ -65,11 +65,12 @@ index 19c5240b738300c609129cd26c678a2c9916d66a..b40d60d266a32d71e8c8d3946db5f779
      }
  
      /// Measures `dirs` by walking them on the disk (the shared workers), the running totals shown as they grow.
-@@ -18666,7 +18619,15 @@ fn search_under(
+@@ -18666,7 +18619,16 @@ fn search_under(
      // folder to ask Windows' search about or to walk).
      if root.as_os_str().is_empty() {
          let mut paths = Vec::new();
 -        for (drive, state, _, _) in rf_win::indexer::status() {
++        crate::settings::wing_need_index();
 +        let status = rf_win::indexer::status();
 +        if !status.iter().any(|(_, state, _, _)| *state == rf_win::indexer::State::Ready) {
 +            return Some(Err(if std::env::var("WING_NAME_INDEX").as_deref() == Ok("0") {
@@ -82,7 +83,7 @@ index 19c5240b738300c609129cd26c678a2c9916d66a..b40d60d266a32d71e8c8d3946db5f779
              if state == rf_win::indexer::State::Ready
                  && let Some(found) = rf_win::indexer::search(&own, &drive, include_hidden, max_results.saturating_sub(paths.len()))
              {
-@@ -18689,7 +18650,8 @@ fn search_under(
+@@ -18689,7 +18651,8 @@ fn search_under(
      //    our index, only what it adds (matches inside files)
      // (both asked of Windows' search service, which can hang where it is broken or switched off: issue 67, "it just
      // says loading": each answer is waited for only so long, then the disk is walked as where nothing is indexed)
@@ -92,8 +93,32 @@ index 19c5240b738300c609129cd26c678a2c9916d66a..b40d60d266a32d71e8c8d3946db5f779
          let r = root.to_path_buf();
          within(Duration::from_secs(3), move || rf_win::wsearch::is_indexed(&r)).unwrap_or_else(|| {
              log::warn!("search: Windows Search did not say in 3 s whether {} is indexed; walking instead", root.display());
+diff --git a/crates/rf-app/src/last_window.rs b/crates/rf-app/src/last_window.rs
+index 41cf663..2c5ff8e 100644
+--- a/crates/rf-app/src/last_window.rs
++++ b/crates/rf-app/src/last_window.rs
+@@ -70,7 +70,7 @@ pub(crate) fn settle(cx: &mut App, switcher_preview: bool) {
+     let own = crate::quick_search::window_open(cx) || crate::snip::going_on(cx) || properties;
+     let main = crate::workspace::any_main_window(cx) || (!crate::background::quitting() && own);
+     let desktop = crate::shell::desktop::window_open(cx);
+-    let background = cx.global::<crate::settings::Settings>().run_in_background;
++    let background = cx.global::<crate::settings::Settings>().run_in_background && crate::search_pipe::wing_power() == 0;
+     let what = next(main, desktop, background, crate::background::quitting(), switcher_preview || crate::background::one_shot());
+     if what == Next::Nothing {
+         return;
+@@ -84,6 +84,10 @@ pub(crate) fn settle(cx: &mut App, switcher_preview: bool) {
+     for w in cx.windows() {
+         let _ = w.update(cx, |_, window, _| window.remove_window());
+     }
++    if crate::search_pipe::wing_power() != 0 {
++        crate::thumb_cache::clear_memory(cx);
++        crate::image_cache::drop_shared_thumbs();
++    }
+     match what {
+         Next::StayInBackground => {
+             log_gpu("gpu: last window closed, staying in the tray");
 diff --git a/crates/rf-app/src/lib.rs b/crates/rf-app/src/lib.rs
-index 93e41c7e28cb5a347041baadae2dec8ea35eaad8..1674644988b42fce075ab7f5ee92c985cb624281 100644
+index 93e41c7..1674644 100644
 --- a/crates/rf-app/src/lib.rs
 +++ b/crates/rf-app/src/lib.rs
 @@ -198,6 +198,8 @@ mod run_names;
@@ -133,7 +158,7 @@ index 93e41c7e28cb5a347041baadae2dec8ea35eaad8..1674644988b42fce075ab7f5ee92c985
          }
          // "Safely remove" / eject: let go of a drive when Windows asks (see rf_win::removal)
 diff --git a/crates/rf-app/src/quick_jump.rs b/crates/rf-app/src/quick_jump.rs
-index 4a450abe8f10577228d7815050c606d9f69a5f5f..57a846a21298f23b5b2122ea8e48f89eebef2069 100644
+index 4a450ab..147c5a6 100644
 --- a/crates/rf-app/src/quick_jump.rs
 +++ b/crates/rf-app/src/quick_jump.rs
 @@ -257,6 +257,10 @@ pub(crate) fn merge_rows(
@@ -156,7 +181,7 @@ index 4a450abe8f10577228d7815050c606d9f69a5f5f..57a846a21298f23b5b2122ea8e48f89e
  /// Blocking: must run off the UI thread.
  fn search_disk(query: &str, mode: JumpMode, index_on: bool, include_hidden: bool) -> (Vec<Entry>, IndexHint) {
      let trimmed = query.trim();
-@@ -285,6 +289,21 @@ fn search_disk(query: &str, mode: JumpMode, index_on: bool, include_hidden: bool
+@@ -285,6 +289,22 @@ fn search_disk(query: &str, mode: JumpMode, index_on: bool, include_hidden: bool
          return (Vec::new(), IndexHint::Ready);
      }
      let dirs_only = mode.folders_only();
@@ -164,6 +189,7 @@ index 4a450abe8f10577228d7815050c606d9f69a5f5f..57a846a21298f23b5b2122ea8e48f89e
 +    if trimmed.contains(['|', '!', '"']) || trimmed.to_ascii_lowercase().contains("ext:") {
 +        let mut hits = Vec::new();
 +        let mut building = false;
++        crate::settings::wing_need_index();
 +        let status = rf_win::indexer::status();
 +        if status.is_empty() { building = index_on; }
 +        for (root, state, _, _) in status {
@@ -178,7 +204,15 @@ index 4a450abe8f10577228d7815050c606d9f69a5f5f..57a846a21298f23b5b2122ea8e48f89e
      let folded = crate::quick_search::fold(trimmed);
      let words: Vec<String> = folded.split_whitespace().map(str::to_string).collect();
      if words.is_empty() {
-@@ -331,13 +350,6 @@ fn search_disk(query: &str, mode: JumpMode, index_on: bool, include_hidden: bool
+@@ -297,6 +317,7 @@ fn search_disk(query: &str, mode: JumpMode, index_on: bool, include_hidden: bool
+     let glob = token.contains(['*', '?']);
+     let per_root = if words.len() > 1 { 180 } else { 60 };
+ 
++    crate::settings::wing_need_index();
+     let status = rf_win::indexer::status();
+     let mut ready_roots = 0usize;
+     let mut building = index_on && status.is_empty();
+@@ -331,13 +352,6 @@ fn search_disk(query: &str, mode: JumpMode, index_on: bool, include_hidden: bool
          return (entries, IndexHint::Ready);
      }
  
@@ -192,7 +226,7 @@ index 4a450abe8f10577228d7815050c606d9f69a5f5f..57a846a21298f23b5b2122ea8e48f89e
      let hint = if building { IndexHint::Building } else if !index_on { IndexHint::Off } else { IndexHint::Ready };
      (entries, hint)
  }
-@@ -350,7 +362,7 @@ pub struct QuickJump {
+@@ -350,7 +364,7 @@ pub struct QuickJump {
      include_hidden: bool,
      /// Open rustyfiles windows, open Explorer windows (loaded async), bookmarks, recent folders.
      locals: Vec<Entry>,
@@ -202,15 +236,16 @@ index 4a450abe8f10577228d7815050c606d9f69a5f5f..57a846a21298f23b5b2122ea8e48f89e
      typed_path: Option<String>,
      rows: Vec<Entry>,
 diff --git a/crates/rf-app/src/quick_search.rs b/crates/rf-app/src/quick_search.rs
-index e68b36aa74f463d02b22e4cb99fa321ccaa7885b..bef4624616402fbd264430f508495a65f43d8837 100644
+index e68b36a..8f4dd5d 100644
 --- a/crates/rf-app/src/quick_search.rs
 +++ b/crates/rf-app/src/quick_search.rs
-@@ -1297,6 +1297,26 @@ pub(crate) fn set_file_search_options(include_hidden: bool, result_limit: usize)
+@@ -1297,9 +1297,31 @@ pub(crate) fn set_file_search_options(include_hidden: bool, result_limit: usize)
  
  pub(crate) fn search_files(query: &str, index_on: bool) -> FilesFound {
      let limit = FILE_RESULT_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
 +    #[cfg(windows)]
 +    if rf_win::wing_search::initials(query) || rf_win::wing_search::expression(query) || query.to_ascii_lowercase().starts_with("ext:") {
++        crate::settings::wing_need_index();
 +        let status = rf_win::indexer::status();
 +        let mut index_building = index_on && status.is_empty();
 +        let mut items = Vec::new();
@@ -232,11 +267,71 @@ index e68b36aa74f463d02b22e4cb99fa321ccaa7885b..bef4624616402fbd264430f508495a65
      let q = fold(query.trim());
      let (used, lift) = lifts(query);
      let mut index_building = false;
++    crate::settings::wing_need_index();
+     let status = rf_win::indexer::status();
+     // on in Settings but not started yet (it starts a few seconds after rustyfiles): coming
+     let index_off = !index_on;
+diff --git a/crates/rf-app/src/search_pipe.rs b/crates/rf-app/src/search_pipe.rs
+index 1930bf9..43f2104 100644
+--- a/crates/rf-app/src/search_pipe.rs
++++ b/crates/rf-app/src/search_pipe.rs
+@@ -234,6 +234,28 @@ pub fn serve(tx: futures::channel::mpsc::UnboundedSender<String>) {
+ 
+ /// A main app that was started only for the dock's search ends itself after this long without a request, when it has no window.
+ pub const IDLE_QUIT_MS: u64 = 10 * 60 * 1000;
++
++pub(crate) fn wing_power() -> u8 {
++    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
++    *MODE.get_or_init(|| match std::env::var("WING_POWER").as_deref() {
++        Ok("saver") => 1,
++        Ok("extreme") => 2,
++        _ => 0,
++    })
++}
++
++fn idle_limit(mode: u8) -> u64 {
++    match mode {
++        1 => 3 * 60_000,
++        2 => 60_000,
++        _ => IDLE_QUIT_MS,
++    }
++}
++
++#[test]
++fn wing_idle_budgets() {
++    assert_eq!([idle_limit(0), idle_limit(1), idle_limit(2)], [600_000, 180_000, 60_000]);
++}
+ /// How often that is looked at (a sleeping task, only in a window-less search-only process).
+ const IDLE_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
+ 
+@@ -262,7 +284,7 @@ pub enum Idle {
+ pub fn idle_verdict(has_window: bool, idle_ms: u64) -> Idle {
+     if has_window {
+         Idle::Windowed
+-    } else if idle_ms >= IDLE_QUIT_MS {
++    } else if idle_ms >= idle_limit(wing_power()) {
+         Idle::Over
+     } else {
+         Idle::Waiting
 diff --git a/crates/rf-app/src/settings.rs b/crates/rf-app/src/settings.rs
-index a8bf0ddbdab4f948e8dd3c348febeb78e34f820b..6d1cfa92adc3d5afdbaa30cca807cff9aaa3df13 100644
+index a8bf0dd..2d615a7 100644
 --- a/crates/rf-app/src/settings.rs
 +++ b/crates/rf-app/src/settings.rs
-@@ -1417,7 +1417,7 @@ fn sync_name_index(on: bool, excluded: &[String], let_in: &[String], hard_drives
+@@ -1407,7 +1407,12 @@ fn sync_name_index(on: bool, excluded: &[String], let_in: &[String], hard_drives
+     // ever stopped the first.
+     static NEWEST: AtomicU64 = AtomicU64::new(0);
+     static TURN: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+-    let mine = NEWEST.fetch_add(1, Ordering::Relaxed) + 1;
++    let mine = {
++        let _guard = WING_SEARCH.lock();
++        let generation = NEWEST.fetch_add(1, Ordering::Relaxed) + 1;
++        WING_WAKE.notify_all();
++        generation
++    };
+     if !on {
+         std::thread::spawn(move || {
+             let _turn = TURN.lock();
+@@ -1417,13 +1422,19 @@ fn sync_name_index(on: bool, excluded: &[String], let_in: &[String], hard_drives
          });
          return;
      }
@@ -245,8 +340,37 @@ index a8bf0ddbdab4f948e8dd3c348febeb78e34f820b..6d1cfa92adc3d5afdbaa30cca807cff9
      // what the user chose to leave out or in: the saved indexes made with other choices are made again (issue 1230)
      let choices: Vec<String> = excluded.iter().chain(clouds).chain(let_in).cloned().collect();
      let drives = drives.to_vec();
+     let clouds = clouds.to_vec();
+     std::thread::spawn(move || {
+         std::thread::sleep(std::time::Duration::from_secs(delay));
++        if crate::search_pipe::wing_power() != 0 {
++            let mut needed = WING_SEARCH.lock();
++            while !*needed && NEWEST.load(Ordering::Relaxed) == mine {
++                WING_WAKE.wait(&mut needed);
++            }
++        }
+         let _turn = TURN.lock();
+         if NEWEST.load(Ordering::Relaxed) != mine {
+             return;
+@@ -1985,3 +1996,16 @@ mod hidden_recent_tests {
+         eprintln!("settings lines ~{keys}: whole-file parse {fast:?}, key-by-key parse {slow:?}");
+     }
+ }
++
++// No polling while a Wing window is only browsing folders. Wake all generations on a
++// config change, so an obsolete request cannot strand a worker or restart the index.
++static WING_SEARCH: parking_lot::Mutex<bool> = parking_lot::Mutex::new(false);
++static WING_WAKE: parking_lot::Condvar = parking_lot::Condvar::new();
++
++pub(crate) fn wing_need_index() {
++    let mut needed = WING_SEARCH.lock();
++    if !*needed {
++        *needed = true;
++        WING_WAKE.notify_all();
++    }
++}
 diff --git a/crates/rf-app/src/settings_spec.rs b/crates/rf-app/src/settings_spec.rs
-index 090986fbe8b04a35adafe6d693e55f9ef6bbf62e..584cba1ebfaa2782377ea66435b709e8ef35727b 100644
+index 090986f..584cba1 100644
 --- a/crates/rf-app/src/settings_spec.rs
 +++ b/crates/rf-app/src/settings_spec.rs
 @@ -645,7 +645,6 @@ pub(crate) const PLACEMENT: &[Place] = {
@@ -266,7 +390,7 @@ index 090986fbe8b04a35adafe6d693e55f9ef6bbf62e..584cba1ebfaa2782377ea66435b709e8
      ("preview_details", "Önizlemede dosya bilgileri", Shown::Switch),
      ("preview_folder_contents", "Önizlemede klasör içeriği", Shown::Switch),
 diff --git a/crates/rf-app/src/settings_view.rs b/crates/rf-app/src/settings_view.rs
-index 95971d1dc758417095963e9829fdf51a609c4711..dd7edd6a51b6d5854fb768fc151910bf5272b02c 100644
+index 95971d1..dd7edd6 100644
 --- a/crates/rf-app/src/settings_view.rs
 +++ b/crates/rf-app/src/settings_view.rs
 @@ -7334,13 +7334,6 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
@@ -283,12 +407,30 @@ index 95971d1dc758417095963e9829fdf51a609c4711..dd7edd6a51b6d5854fb768fc151910bf
      // issue 1378
      v.push(section(p, t!("Disk kullanımı")));
      v.push(card(
+diff --git a/crates/rf-app/src/thumb_cache.rs b/crates/rf-app/src/thumb_cache.rs
+index d2c22eb..3636778 100644
+--- a/crates/rf-app/src/thumb_cache.rs
++++ b/crates/rf-app/src/thumb_cache.rs
+@@ -75,7 +75,12 @@ pub fn register(cache: WeakEntity<ImageCache>, stats: Arc<CacheStats>, cx: &mut
+ /// The byte budget a cache works with (the default when there is no setting yet, e.g. in a process
+ /// that has no settings global).
+ pub fn budget(cx: &App) -> usize {
+-    thumbcache::budget_bytes(cx.try_global::<Settings>().and_then(|s| s.thumb_cache_mb))
++    let configured = thumbcache::budget_bytes(cx.try_global::<Settings>().and_then(|s| s.thumb_cache_mb));
++    match crate::search_pipe::wing_power() {
++        1 => configured.min(32 * 1024 * 1024),
++        2 => configured.min(8 * 1024 * 1024),
++        _ => configured,
++    }
+ }
+ 
+ /// (bytes charged, pictures tracked, caches alive) over every cache.
 diff --git a/crates/rf-app/src/wing_server.rs b/crates/rf-app/src/wing_server.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1e97d848af52205243c332f819b0f934d776b515
+index 0000000..ea2d4a9
 --- /dev/null
 +++ b/crates/rf-app/src/wing_server.rs
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,198 @@
 +//! Local-only, bounded, request/reply bridge for Wing clients. Runs in the single index owner.
 +use std::{
 +    fs::File,
@@ -368,6 +510,7 @@ index 0000000000000000000000000000000000000000..1e97d848af52205243c332f819b0f934
 +    if q=="::wing-current-view" {
 +        return CURRENT.lock().ok().filter(|c|!c.is_empty()&&checking()).map(|c|c.clone()).unwrap_or_else(||"ready\n".to_owned());
 +    }
++    crate::settings::wing_need_index();
 +    let status = rf_win::indexer::status();
 +    let ready = status
 +        .iter()
@@ -487,7 +630,7 @@ index 0000000000000000000000000000000000000000..1e97d848af52205243c332f819b0f934
 +        });
 +}
 diff --git a/crates/rf-app/src/workspace.rs b/crates/rf-app/src/workspace.rs
-index 85ed70f134b920168769ebcf8b69e4e0e049f3c8..ff37050ac29ea68fa2061d61ce2b11d3fb073866 100644
+index 85ed70f..ff37050 100644
 --- a/crates/rf-app/src/workspace.rs
 +++ b/crates/rf-app/src/workspace.rs
 @@ -2737,6 +2737,14 @@ pub fn route_ipc_with_ack(msg: String, cx: &mut App, done: impl FnOnce(bool, &mu
@@ -543,7 +686,7 @@ index 85ed70f134b920168769ebcf8b69e4e0e049f3c8..ff37050ac29ea68fa2061d61ce2b11d3
          let title = window_title_for(self.tabs[self.active].name.as_deref(), &folder_title, cx.global::<crate::settings::Settings>().hide_app_name_in_title);
          if title != self.last_title {
 diff --git a/crates/rf-settings/src/lib.rs b/crates/rf-settings/src/lib.rs
-index 4826f9174e90fa969adc749fc2204e865be1ebcd..5c83eceaf33ce6035f413263285389b8287b4d69 100644
+index 4826f91..5c83ece 100644
 --- a/crates/rf-settings/src/lib.rs
 +++ b/crates/rf-settings/src/lib.rs
 @@ -4006,6 +4006,14 @@ impl Settings {
@@ -562,7 +705,7 @@ index 4826f9174e90fa969adc749fc2204e865be1ebcd..5c83eceaf33ce6035f413263285389b8
      }
  
 diff --git a/crates/rf-win/src/default_fm_undo.rs b/crates/rf-win/src/default_fm_undo.rs
-index c96c963ac89c068bf45bf77f517e29dfe0c2eeb6..2c0b8ca57fb7cf7b44cf36a3b83e5b62f2640197 100644
+index c96c963..2c0b8ca 100644
 --- a/crates/rf-win/src/default_fm_undo.rs
 +++ b/crates/rf-win/src/default_fm_undo.rs
 @@ -182,6 +182,11 @@ pub fn disable(classes_root: &str) -> anyhow::Result<()> {
@@ -578,7 +721,7 @@ index c96c963ac89c068bf45bf77f517e29dfe0c2eeb6..2c0b8ca57fb7cf7b44cf36a3b83e5b62
          .open(format!(r"{classes_root}\Folder\shell\open\command"))
          .and_then(|k| k.get_string(""))
 diff --git a/crates/rf-win/src/lib.rs b/crates/rf-win/src/lib.rs
-index 7d2c39194180fe80e4a8b86931f8f80fa0bcf6ce..22d123c8ce11395391ea53434ac88eef799cdbc4 100644
+index 7d2c391..22d123c 100644
 --- a/crates/rf-win/src/lib.rs
 +++ b/crates/rf-win/src/lib.rs
 @@ -58,7 +58,8 @@ pub mod fastdelete;
@@ -592,7 +735,7 @@ index 7d2c39194180fe80e4a8b86931f8f80fa0bcf6ce..22d123c8ce11395391ea53434ac88eef
  pub mod overlays;
  pub mod press_activate;
 diff --git a/crates/rf-win/src/nameindex.rs b/crates/rf-win/src/nameindex.rs
-index 1b35060c13525327365d6bf6f05fbd07a3f3d876..cca18e2b6635722a983b4b7c9a0f369881314b21 100644
+index 1b35060..cca18e2 100644
 --- a/crates/rf-win/src/nameindex.rs
 +++ b/crates/rf-win/src/nameindex.rs
 @@ -985,7 +985,7 @@ impl Index {
@@ -637,7 +780,7 @@ index 1b35060c13525327365d6bf6f05fbd07a3f3d876..cca18e2b6635722a983b4b7c9a0f3698
      fn builds_and_finds_case_insensitively() {
          let root = tree("find");
 diff --git a/crates/rf-win/src/search/matcher.rs b/crates/rf-win/src/search/matcher.rs
-index 76a0203820659028adc6b84ea52eff3368537a70..ee2f578a7ec18c705f5d4fccb379c366d8078e68 100644
+index 76a0203..ee2f578 100644
 --- a/crates/rf-win/src/search/matcher.rs
 +++ b/crates/rf-win/src/search/matcher.rs
 @@ -10,6 +10,10 @@ pub(crate) fn fold(s: &str) -> Vec<char> {
@@ -685,7 +828,7 @@ index 76a0203820659028adc6b84ea52eff3368537a70..ee2f578a7ec18c705f5d4fccb379c366
              Matcher::Substr { chars, ascii } => {
                  if name.is_ascii() {
 diff --git a/crates/rf-win/src/shell.rs b/crates/rf-win/src/shell.rs
-index bba7ac0d86258bc41089b0bf8200309e5dff4c86..ec78d40808d0477c439bce5c2bd54e29e8292ef9 100644
+index bba7ac0..ec78d40 100644
 --- a/crates/rf-win/src/shell.rs
 +++ b/crates/rf-win/src/shell.rs
 @@ -206,6 +206,9 @@ fn is_run_dialog_path(path: &Path) -> bool {
@@ -699,7 +842,7 @@ index bba7ac0d86258bc41089b0bf8200309e5dff4c86..ec78d40808d0477c439bce5c2bd54e29
      // `Inc.` fails to open under its plain path (and `SHCreateItemFromParsingName` rejects `\\?\` paths too). Resolve to the 8.3
      // short path first, or return a clear error when short names are disabled on the volume.
 diff --git a/crates/rf-win/src/single_instance.rs b/crates/rf-win/src/single_instance.rs
-index 556cc450734c3925175c4f5acc7a4b73299137d2..5d6bacf227559c3b355a574ff9e823576e6d3325 100644
+index 556cc45..5d6bacf 100644
 --- a/crates/rf-win/src/single_instance.rs
 +++ b/crates/rf-win/src/single_instance.rs
 @@ -24,7 +24,7 @@ use crate::wide::wide;
@@ -713,7 +856,7 @@ index 556cc450734c3925175c4f5acc7a4b73299137d2..5d6bacf227559c3b355a574ff9e82357
  const LEGACY_SESSIONS: u32 = 1;
 diff --git a/crates/rf-win/src/wing_open.rs b/crates/rf-win/src/wing_open.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2876973139805ab96d7859bae621d7cf9f2a4879
+index 0000000..2876973
 --- /dev/null
 +++ b/crates/rf-win/src/wing_open.rs
 @@ -0,0 +1,218 @@
@@ -937,7 +1080,7 @@ index 0000000000000000000000000000000000000000..2876973139805ab96d7859bae621d7cf
 +}
 diff --git a/crates/rf-win/src/wing_search.rs b/crates/rf-win/src/wing_search.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7f028ec2c13301589fc7c23b21bf01baaad5cec6
+index 0000000..7f028ec
 --- /dev/null
 +++ b/crates/rf-win/src/wing_search.rs
 @@ -0,0 +1,111 @@

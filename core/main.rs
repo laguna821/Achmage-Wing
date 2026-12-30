@@ -14,6 +14,8 @@ mod health;
 #[cfg(windows)]
 mod diet;
 #[cfg(windows)]
+mod power;
+#[cfg(windows)]
 mod index;
 #[cfg(windows)]
 mod keys;
@@ -24,8 +26,8 @@ mod system;
 #[cfg(test)]
 #[path = "../integrations/wing_search.rs"]
 mod wing_search;
-const HELP: &str = "Achmage Wing 1.2.0 • Windows 11 x64
-aw diet [scan|report|panel|restore] [--json]
+const HELP: &str = "Achmage Wing 1.3.0 • Windows 11 x64
+aw power [status|normal|saver|extreme|restore|panel|vendors-on|vendors-off]\naw memory [report|recover]\naw diet [scan|report|panel|restore] [--json]
 aw diet apply --review SHA256 --selection id,id [--json]
 aw ram detail [SNAPSHOT.rmp] [--json] | leaks [hourly] [--json] | compare [baseline] [--json]
 aw insights             Memory, snapshots and growth history
@@ -236,6 +238,8 @@ fn run(mut a: Vec<String>) -> Result<(), String> {
         .parent()
         .unwrap()
         .to_path_buf();
+    #[cfg(windows)]
+    if op=="power" {return power::run(&root,&a[1..])}
     #[cfg(windows)]
     if matches!(op, "diet" | "insights") {
         return diet::run(&root, &a);

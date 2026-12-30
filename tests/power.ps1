@@ -1,0 +1,44 @@
+# No machine writes or launches. Test against a private directory and a volatile registry fixture.
+$ErrorActionPreference='Stop'
+$original=$env:LOCALAPPDATA
+$base=Join-Path ([IO.Path]::GetTempPath()) ('wing-power-'+[Guid]::NewGuid().ToString('N'))
+$env:LOCALAPPDATA=$base
+$fixture='Software\Achmage\WingTest'+[guid]::NewGuid().ToString('N')
+function Start-Process {throw 'No launches in the profile test'}
+try{
+  $scriptPath=Join-Path (Split-Path $PSScriptRoot -Parent) 'installer\power.ps1'
+  $body=[IO.File]::ReadAllText($scriptPath)
+  . ([scriptblock]::Create($body)) -Action initialize | Out-Null
+  if((Read-Mode) -ne 'saver'){throw 'Default profile'}
+  $Shadow=$fixture
+  $Machine='HKCU:\'+$fixture
+  $key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($fixture)
+  $key.SetValue($Names[0],[byte[]](1,0,0,0))
+  $key.SetValue($Names[1],[byte[]](1,2,3))
+  $key.SetValue($Names[2],[byte[]](1,0,0,0))
+  $key.SetValue($Names[3],1)
+  Set-Overlay $true
+  Set-Overlay $true
+  if(($key.GetValue($Names[0]) -join ',') -ne '0,0,0,0'){throw 'Overlay not changed'}
+  $key.SetValue($Names[2],[byte[]](2,0,0,0))
+  Set-Overlay $false
+  if(($key.GetValue($Names[0]) -join ',') -ne '1,0,0,0' -or ($key.GetValue($Names[1]) -join ',') -ne '1,2,3' -or
+    ($key.GetValue($Names[2]) -join ',') -ne '2,0,0,0' -or $key.GetValueKind($Names[3]) -ne 'DWord'){throw 'Overlay restore'}
+  $script:calls=@()
+  function Invoke-PowerSetup($vendor,$edge){$script:calls+=("$vendor $edge")}
+  Update-Power 'extreme' $true
+  Update-Power 'normal' $false
+  if(($script:calls -join ',') -ne 'vendors-on extreme,vendors-off keep' -or (Read-Mode) -ne 'normal'){throw 'Profile dispatch'}
+  'Power profile, rollback, external edits, and batched request OK'
+}finally{
+  $env:LOCALAPPDATA=$original
+  if($key){$key.Dispose()}
+  [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($fixture,$false)
+  $dir=Join-Path $base 'Achmage\Wing'
+  if([IO.Directory]::Exists($dir)){
+    foreach($f in [IO.Directory]::GetFiles($dir)){[IO.File]::Delete($f)}
+    [IO.Directory]::Delete($dir)
+    [IO.Directory]::Delete((Join-Path $base 'Achmage'))
+    [IO.Directory]::Delete($base)
+  }
+}

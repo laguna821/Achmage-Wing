@@ -13,12 +13,12 @@ use windows_sys::Win32::{
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 use winreg::{enums::*, RegKey};
-#[path = "pressure.rs"]
-mod pressure;
-#[path = "history.rs"]
-mod history;
 #[path = "detail.rs"]
 mod detail;
+#[path = "history.rs"]
+mod history;
+#[path = "pressure.rs"]
+mod pressure;
 fn ioerr(e: std::io::Error) -> String {
     e.to_string()
 }
@@ -52,6 +52,45 @@ fn save(path: &Path, v: &Value) -> Res<()> {
         return Err(e);
     }
     Ok(())
+}
+// Never make a file publication failure look like a gap in process observations.
+// Two independent atomic writes also cover rollback of a single directory entry.
+fn publish(home: &Path, name: &str, mirror: &str, value: &Value) {
+    let dir = home.join("history");
+    let a = save(&home.join(name), value);
+    let b = fs::create_dir_all(&dir)
+        .map_err(ioerr)
+        .and_then(|_| save(&dir.join(mirror), value));
+    if a.is_err() || b.is_err() {
+        note(home, &format!("{name} publish: primary={a:?} mirror={b:?}"));
+    }
+}
+fn newest(home: &Path, name: &str, mirror: &str) -> Value {
+    let at = now();
+    [
+        load(&home.join(name)),
+        load(&home.join("history").join(mirror)),
+    ]
+    .into_iter()
+    .filter(|v| v["time"].as_u64().is_some_and(|t| t != 0 && t <= at))
+    .filter(|v| {
+        if name == "ram-guard.json" {
+            let m = &v["ram"];
+            let plus = |a: &str, b: &str, c: &str| {
+                m[a].as_u64()
+                    .zip(m[b].as_u64())
+                    .and_then(|(x, y)| x.checked_add(y))
+                    .is_some_and(|n| m[c].as_u64() == Some(n))
+            };
+            v["schema"] == 1
+                && plus("private", "outside", "used")
+                && plus("used", "available", "total")
+        } else {
+            v["enabled"].is_boolean()
+        }
+    })
+    .max_by_key(|v| v["time"].as_u64())
+    .unwrap_or(Value::Null)
 }
 fn note(home: &Path, message: &str) {
     let file = home.join("maintenance.log");
@@ -87,11 +126,14 @@ fn system_cpu() -> (u64, u64) {
     (total.saturating_sub(filetime(i)), total)
 }
 fn idle() -> bool {
+    idle_for(60_000)
+}
+fn idle_for(ms: u32) -> bool {
     let mut v = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
         dwTime: 0,
     };
-    unsafe { GetLastInputInfo(&mut v) != 0 && GetTickCount().wrapping_sub(v.dwTime) >= 60_000 }
+    unsafe { GetLastInputInfo(&mut v) != 0 && GetTickCount().wrapping_sub(v.dwTime) >= ms }
 }
 fn app(p: &Proc, root: &Path) -> bool {
     (matches!(
@@ -241,7 +283,7 @@ fn persist(root: &Path, home: &Path, detail: bool) -> Res<Value> {
         }
         save(&trend_file, &Value::Array(trend))?;
     }
-    s["retirement"] = load(&home.join("explorer-guard.json"));
+    s["retirement"] = newest(home, "explorer-guard.json", "explorer-live.json");
     let observation =
         |x: &Value, pid: &Value| x.as_array()?.iter().find(|r| r["pid"] == *pid).cloned();
     let fresh = observation(&s["references"], &s["pca_host"]);
@@ -576,7 +618,7 @@ fn watch_hosts() {
         let mut report = guard.summary();
         report["time"] = json!(now());
         report["enabled"] = json!(enabled());
-        let _ = save(&home.join("explorer-guard.json"), &report);
+        publish(&home, "explorer-guard.json", "explorer-live.json", &report);
         let seconds = if starting || report["tracking"].as_u64().unwrap_or(0) > 0 {
             35
         } else {
@@ -620,6 +662,13 @@ pub fn command(root: &Path, home: &Path, a: &[String]) -> Option<Res<()>> {
         return Some(result);
     }
     let op = a.first()?.as_str();
+    if op == "memory" {
+        return Some(match a.get(1).map(String::as_str) {
+            Some("report") | None if a.len() <= 2 => pressure::show(home, false),
+            Some("recover") if a.len() == 2 => pressure::care::recover(home),
+            _ => Err("aw memory [report|recover]".into()),
+        });
+    }
     if op == "care" {
         return Some(pressure::care::command(home, &a[1..]));
     }

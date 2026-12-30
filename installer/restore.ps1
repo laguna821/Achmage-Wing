@@ -112,7 +112,16 @@ function Remove-Integrations {
     if ($LASTEXITCODE) {throw 'Diet recovery incomplete. The installed app and recovery records were kept.'}
   }
   # Leave Wing and its recovery files in place if restoration was declined.
-  Sync-WingMachine $false $false
+  $vendor='keep'
+  if(Test-Path -LiteralPath (Join-Path $HomeDir 'power-mode')){
+    if(Test-Path -LiteralPath (Join-Path $HomeDir 'vendors.enabled')){$vendor='vendors-off'}
+    & "$Root\power.ps1" -Action restore-user | Out-Null
+  }
+  $edge='keep'
+  $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  if((Get-ItemProperty -LiteralPath 'HKLM:\Software\Achmage\WingIntegrations' -ErrorAction SilentlyContinue)."EdgeMode_$sid"){$edge='normal'}
+  Sync-WingMachine $false $false $vendor $edge
+  if($vendor -eq 'vendors-off'){[IO.File]::Delete((Join-Path $HomeDir 'vendors.enabled'))}
   Stop-Session $false $true
   if(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue){
     & $Aw __remove

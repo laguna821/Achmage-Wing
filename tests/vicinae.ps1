@@ -35,20 +35,20 @@ try{
       $savedLink.WorkingDirectory -eq $Root -and $savedLink.IconPath -eq (Join-Path $Root $r.ico)) ('Unicode target and icon '+$r.key)
   }
   $first=[IO.File]::ReadAllText($p.config)
-  Assert-Vicinae (($first|ConvertFrom-Json -AsHashtable).providers.files.enabled -eq $false) 'Use Wing file index'
-  $ep=($first|ConvertFrom-Json -AsHashtable).providers.applications.entrypoints
+  Assert-Vicinae (($first|ConvertFrom-WingJson).providers.files.enabled -eq $false) 'Use Wing file index'
+  $ep=($first|ConvertFrom-WingJson).providers.applications.entrypoints
   Assert-Vicinae ($ep.Count -eq 17 -and $ep['win32:aumid:microsoft.windows.explorer'].enabled -eq $false) 'Eight Wing and nine builtin entries'
-  $map=[IO.File]::ReadAllText($p.voice)|ConvertFrom-Json -AsHashtable
+  $map=[IO.File]::ReadAllText($p.voice)|ConvertFrom-WingJson
   Assert-Vicinae ($map['계산기'] -eq 'my calculator.lnk' -and (Test-Path -LiteralPath $map['파일탐색기'])) 'Voice links and custom choice'
   Sync-WingVicinae $c
   Assert-Vicinae ($first -ceq [IO.File]::ReadAllText($p.config)) 'Idempotent restart'
   $c.note='0';Sync-WingVicinae $c
   Assert-Vicinae (![IO.File]::ReadAllText($p.config).Contains('windowsnotepad')) 'Disable one tool'
-  $map=[IO.File]::ReadAllText($p.voice)|ConvertFrom-Json -AsHashtable
+  $map=[IO.File]::ReadAllText($p.voice)|ConvertFrom-WingJson
   $map['사진']='personal viewer.lnk'
   Write-WingText $p.voice ($map|ConvertTo-Json)
   Sync-WingVicinae @{}
-  $map=[IO.File]::ReadAllText($p.voice)|ConvertFrom-Json -AsHashtable
+  $map=[IO.File]::ReadAllText($p.voice)|ConvertFrom-WingJson
   Assert-Vicinae ($map['사진'] -eq 'personal viewer.lnk' -and $map['파일탐색기'] -eq $p.explorer) 'Preserve later choices and restore Explorer'
   Assert-Vicinae ($raw -ceq [IO.File]::ReadAllText($p.config)) 'Original JSONC restored'
   Assert-Vicinae (!(Test-Path $p.receipt) -and !(Get-ChildItem $Root -Filter '*.lnk')) 'Owned links and receipt removed'

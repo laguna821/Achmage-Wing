@@ -27,6 +27,7 @@ jobs:
           ./tests/default-apps.ps1
           ./tests/vicinae.ps1
           ./tests/diet.ps1
+          ./tests/power.ps1
           ./tests/maintenance.ps1
           ./tests/task-manager.ps1
       - name: Check package and release rules

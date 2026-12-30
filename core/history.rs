@@ -257,6 +257,73 @@ fn candidates(dir: &Path, current: &Value) -> Vec<Value> {
                 "ram_delta_mib":ram,"handle_delta":h,"rising_commit":cm,"rising_handles":hd,"action":"observe"})
         }).collect()
 }
+// Early warning only. Require twelve equal, positive five-minute deltas, no
+// change of image, PID/start, boot or sample sequence. No action authority.
+fn periodic(dir: &Path, current: &Value) -> Vec<Value> {
+    let Some(rows) = current["rows"].as_object() else {
+        return Vec::new();
+    };
+    let mut possible: Vec<_> = rows
+        .iter()
+        .filter(|(id, v)| {
+            let (pid, born) = identity(id);
+            pid > 0 && born > 0 && v[0].is_string()
+        })
+        .map(|(id, v)| (id.as_str(), v, 0u64))
+        .collect();
+    let mut newer = current.clone();
+    for i in 1..=12 {
+        let Some(older) = prior(dir, current, i) else {
+            return Vec::new();
+        };
+        if time(&newer).saturating_sub(time(&older)).abs_diff(STEP) > 5 {
+            return Vec::new();
+        }
+        possible.retain_mut(|(id, v, step)| {
+            let prev = &older["rows"][*id];
+            let next = &newer["rows"][*id];
+            if prev[0] != v[0] || next[0] != v[0] {
+                return false;
+            }
+            let Some(d) = next[3]
+                .as_u64()
+                .zip(prev[3].as_u64())
+                .and_then(|(n, o)| n.checked_sub(o))
+            else {
+                return false;
+            };
+            if i == 1 {
+                *step = d
+            }
+            d > 0 && d == *step
+        });
+        if possible.is_empty() {
+            return Vec::new();
+        }
+        newer = older;
+    }
+    possible.sort_by_key(|(_, _, n)| std::cmp::Reverse(*n));
+    possible.into_iter().take(8).map(|(id,v,step)| {
+        let (pid,born)=identity(id);
+        json!({"name":v[0],"pid":pid,"start":born,"reason":"periodic","step":step,"intervals":12,
+           "handle_delta":step*12,"seconds":time(current)-time(&newer),"action":"observe",
+           "ram_delta_mib":value_delta(&newer["rows"][id][1],&v[1]).map(|n|n/MIB),
+           "commit_delta_mib":value_delta(&newer["rows"][id][2],&v[2]).map(|n|n/MIB)})
+    }).collect()
+}
+pub(super) fn trends(home: &Path, at: u64) -> Vec<Value> {
+    let s = read(&home.join("history/summary.json"), SUMMARY_LIMIT);
+    if at.checked_sub(time(&s)).is_none_or(|age| age > STEP + 90) {
+        return Vec::new();
+    }
+    s["periodic"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(8)
+        .cloned()
+        .collect()
+}
 fn accumulate(row: &mut Value, source: &Value) {
     if !row.is_object() {
         *row = json!({})
@@ -539,6 +606,15 @@ fn record(dir: &Path, mut s: Value, interrupted: bool) -> Res<()> {
         prune(dir, t)
     }
     let mut suspects = candidates(dir, &s);
+    let steady = periodic(dir, &s);
+    for row in &steady {
+        if !suspects
+            .iter()
+            .any(|x| x["pid"] == row["pid"] && x["start"] == row["start"])
+        {
+            suspects.push(row.clone());
+        }
+    }
     let pool = pool_signal(dir, &s);
     let count = suspects.len() + usize::from(pool.is_some());
     suspects.sort_unstable_by_key(|v| {
@@ -551,7 +627,7 @@ fn record(dir: &Path, mut s: Value, interrupted: bool) -> Res<()> {
     });
     suspects.truncate(12);
     let summary = json!({"schema":1,"time":t,"boot":s["boot"],"uptime":s["uptime"],
-        "start":s["start"],"sample_count":s["sample_count"],"flags":count,"candidates":suspects,"pool_alert":pool,
+        "start":s["start"],"sample_count":s["sample_count"],"flags":count,"periodic":steady,"candidates":suspects,"pool_alert":pool,
         "windows":windows(dir,&s),"totals":s["totals"],"group_totals":s["groups"],
         "group_units":["private_bytes","commit_bytes","handles","processes"]});
     if s.to_string().len() > RAW_LIMIT as usize
@@ -823,6 +899,56 @@ mod tests {
        "start":BEGIN,"sample_count":step+1,"rows":{"27:100":["worker.exe",commit,commit,150,42,5,0]},
        "totals":{"used":1000+step,"outside":500,"private":500+step,"file_np":40+step},
        "groups":{"Wing":[40,50,60,1]}})
+    }
+    #[test]
+    fn periodic_requires_contiguous_same_process_and_cadence() {
+        let d = Scratch::new("steady");
+        let series = |i: u64| {
+            let mut v = point(i, 42);
+            v["rows"]["27:100"][3] = json!(500 + i * 25);
+            v
+        };
+        for i in 0..12 {
+            let v = series(i);
+            save(&raw(&d.0, time(&v) / STEP), &v).unwrap();
+        }
+        let mut v = series(12);
+        let list = periodic(&d.0, &v);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["step"], 25);
+        assert_eq!(list[0]["action"], "observe");
+        for dlt in [0, 24, 26] {
+            v["rows"]["27:100"][3] = json!(775 + dlt);
+            assert!(periodic(&d.0, &v).is_empty());
+        }
+        v = series(12);
+        v["time"] = json!(time(&v) + 6);
+        assert!(periodic(&d.0, &v).is_empty());
+        v = series(12);
+        v["rows"]["27:100"][0] = json!("other.exe");
+        assert!(periodic(&d.0, &v).is_empty());
+        v = series(12);
+        v["rows"] = json!({"27:101":["worker.exe",42,42,800]});
+        assert!(periodic(&d.0, &v).is_empty());
+        fs::remove_file(raw(&d.0, BEGIN / STEP + 3)).unwrap();
+        assert!(periodic(&d.0, &series(12)).is_empty());
+    }
+    #[test]
+    fn one_unwritable_snapshot_does_not_hide_the_live_copy() {
+        let d = Scratch::new("dual");
+        fs::create_dir(d.0.join("explorer-guard.json")).unwrap();
+        let v = json!({"enabled":true,"time":now()});
+        publish(&d.0, "explorer-guard.json", "explorer-live.json", &v);
+        assert_eq!(newest(&d.0, "explorer-guard.json", "explorer-live.json"), v);
+        fs::remove_dir(d.0.join("explorer-guard.json")).unwrap();
+        save(
+            &d.0.join("explorer-guard.json"),
+            &json!({"enabled":true,"time":now()+86400}),
+        )
+        .unwrap();
+        assert_eq!(newest(&d.0, "explorer-guard.json", "explorer-live.json"), v);
+        fs::remove_file(d.0.join("history/explorer-live.json")).unwrap();
+        fs::remove_dir(d.0.join("history")).unwrap();
     }
     #[test]
     fn new_boot_pause_gap_or_clock_change_breaks_continuity() {

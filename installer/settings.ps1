@@ -324,12 +324,17 @@ function Show-Settings($existing){
   $checks['associations'].add_CheckedChanged($update)
   & $update
   $all=New-Object Windows.Forms.Button;$all.Text=Local-Label 'Select all|전체 선택'
-  $all.SetBounds(25,503,115,38);$all.add_Click({foreach($cb in $checks.Values){$cb.Checked=$true}});$form.Controls.Add($all)
+  $all.SetBounds(25,503,98,38);$all.add_Click({foreach($cb in $checks.Values){$cb.Checked=$true}});$form.Controls.Add($all)
   $none=New-Object Windows.Forms.Button;$none.Text=Local-Label 'Clear all|선택 해제'
-  $none.SetBounds(148,503,110,38);$none.add_Click({foreach($cb in $checks.Values){$cb.Checked=$false}});$form.Controls.Add($none)
+  $none.SetBounds(126,503,96,38);$none.add_Click({foreach($cb in $checks.Values){$cb.Checked=$false}});$form.Controls.Add($none)
   if($existing -and (Test-Path -LiteralPath "$Root\diet.ps1")){
     $review=New-Object Windows.Forms.Button;$review.Text=Local-Label 'Review|다이어트'
-    $review.SetBounds(265,503,100,38)
+    $review.SetBounds(226,503,76,38)
+    $saveRam=New-Object Windows.Forms.Button
+    $saveRam.Text=Local-Label 'Power|절약'
+    $saveRam.SetBounds(305,503,64,38)
+    $saveRam.add_Click({Start-Process -FilePath $Aw -ArgumentList 'power panel' -WindowStyle Hidden})
+    $form.Controls.Add($saveRam)
     $review.add_Click({Start-Process -FilePath $Aw -ArgumentList 'diet' -WindowStyle Hidden})
     $form.Controls.Add($review)
   }

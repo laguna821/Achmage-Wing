@@ -289,7 +289,8 @@ fn action(home: &Path, name: &str, auto: bool, expected: Option<Identity>) -> Re
     let allowed = || {
         permitted(home)
             && (!auto
-                || config(home, if name == DB { AUTO } else { QUIET }) && (name != DB || idle()))
+                || config(home, if name == DB { AUTO } else { QUIET })
+                    && (name != DB || idle_for(600_000)))
     };
     if !allowed() {
         return Err("paused or active user".into());
@@ -569,6 +570,30 @@ impl Curve {
         n * 4 >= (points.len() - 1) * 3
     }
 }
+fn private_growth(age: u64, ram: u64, baseline: u64, recent_low: u64) -> bool {
+    age >= MIN_READY
+        && ram >= 800 * MIB
+        && recent_low >= baseline.saturating_add(256 * MIB)
+        && ram >= baseline.saturating_add(256 * MIB)
+}
+impl Curve {
+    fn private_growth(&self, p: &Proc, age: u64) -> bool {
+        if self.points.len() < 36 {
+            return false;
+        }
+        let mut first: Vec<_> = self.points.iter().skip(2).take(3).map(|m| m.ram).collect();
+        first.sort_unstable();
+        let low = self
+            .points
+            .iter()
+            .rev()
+            .take(3)
+            .map(|m| m.ram)
+            .min()
+            .unwrap_or_default();
+        private_growth(age, p.private_ws, first[1], low)
+    }
+}
 fn eligible(age: u64, delta: u64, commit: u64, available: u64, consistent: bool) -> bool {
     age >= MIN_READY
         && consistent
@@ -607,6 +632,7 @@ impl Watch {
         let Some(sid) = me(ps) else {
             return Value::Null;
         };
+        let saving = crate::power::mode(home) != "normal";
         let mut high = vec![];
         let mut candidate = None;
         let mut next = HashMap::with_capacity(ps.len());
@@ -618,13 +644,14 @@ impl Watch {
                 let age = at.saturating_sub(first.time);
                 let change = p.commit.saturating_sub(first.commit);
                 let hd = p.handles.saturating_sub(first.handles);
-                if age >= 600 && (change >= 128 * MIB || hd >= 512) {
+                let resident = saving && p.name == DB && c.private_growth(p, age);
+                if age >= 600 && (resident || change >= 128 * MIB || hd >= 512) {
                     let rising = c.rising();
                     high.push(json!({"name":p.name,"pid":p.pid,"start":p.born,"seconds":age,"commit_delta_mib":change/MIB,
        "ram_delta_mib":(p.private_ws as i64-first.ram as i64)/(MIB as i64),"handle_increase":hd,"sustained":rising}));
                     if p.session == sid
                         && p.name == DB
-                        && eligible(age, change, p.commit, available, rising)
+                        && (resident || eligible(age, change, p.commit, available, rising))
                     {
                         candidate = Some(id)
                     }
@@ -639,6 +666,7 @@ impl Watch {
         let quiet = config(home, QUIET);
         let db = pick(ps, DB);
         let sync = if db.is_some() { cloud_state() } else { None };
+        let mut reason = "no-single-owner";
         let mut db_ready = false;
         if let Some(p) = db {
             let id = (p.pid, p.born);
@@ -652,26 +680,61 @@ impl Watch {
             } else {
                 None
             };
-            db_ready = auto
-                && candidate == Some(id)
-                && self.last.is_some()
-                && at.saturating_sub(since) >= 120
-                && idle()
-                && !cooling(
-                    load(&home.join("care-dropbox-last.json"))["time"]
-                        .as_u64()
-                        .unwrap_or(0),
-                    at,
-                );
+            reason = if paused {
+                "paused"
+            } else if !auto {
+                "disabled"
+            } else if sync != Some(1) {
+                "sync-busy-or-unknown"
+            } else if candidate != Some(id) {
+                "growth-below-limit-or-warming-up"
+            } else if self.last.is_none() || at.saturating_sub(since) < 120 {
+                "recent-io"
+            } else if !idle_for(600_000) {
+                "recent-input"
+            } else if cooling(
+                load(&home.join("care-dropbox-last.json"))["time"]
+                    .as_u64()
+                    .unwrap_or(0),
+                at,
+            ) {
+                "cooldown"
+            } else if at < self.next {
+                "retry-delay"
+            } else if setup_active(ps)
+                || ps
+                    .iter()
+                    .any(|q| q.session == sid && q.name == DB && visible(q.pid))
+            {
+                "setup-or-window"
+            } else {
+                "ready"
+            };
+            db_ready = reason == "ready";
         } else {
             self.last = None
         }
         if self.worker.as_ref().is_some_and(|x| x.is_finished()) {
             let _ = self.worker.take().unwrap().join();
         }
+        // A manual request only asks the live observer to prioritize the next
+        // eligible sweep. Neither state files nor the CLI authorize a restart.
+        let request = home.join("memory-request.json");
+        let asked = load(&request)["time"]
+            .as_u64()
+            .and_then(|t| at.checked_sub(t))
+            .is_some_and(|s| s <= 36);
+        if asked {
+            let _ = fs::remove_file(&request);
+            let _ = save(
+                &home.join("memory-decision.json"),
+                &json!({"time":at,"dropbox":reason,"busy":self.worker.is_some()}),
+            );
+        }
         if !paused && self.worker.is_none() {
             let al = pick(ps, AL).map(|p| (p.pid, p.born));
             let work = if quiet
+                && !(asked && db_ready)
                 && !setup_active(ps)
                 && al.is_some_and(|id| {
                     self.attempted
@@ -706,9 +769,29 @@ impl Watch {
             json!({"count":a[0],"ram_mib":a[1]/MIB,"commit_mib":a[2]/MIB,"handles":a[3]})
         };
         json!({"growing":high,"burst":burst(ps,sid),"dropbox":usage(DB),"provider_status":sync,"dropbox_auto":auto,
-    "quiet_downloads":quiet,"alnotify":usage(AL),"last":load(&home.join(RESULT)),"sampling_seconds":300,
+    "dropbox_decision":reason,"quiet_downloads":quiet,"alnotify":usage(AL),"last":load(&home.join(RESULT)),"sampling_seconds":300,
     "window_seconds":HISTORY_SEC,"running":self.worker.is_some()})
     }
+}
+pub(in crate::health) fn recover(home: &Path) -> Res<()> {
+    let live = newest(home, SNAP, "live.json");
+    let at = now();
+    if !permitted(home)
+        || live["paused"] != false
+        || live["time"]
+            .as_u64()
+            .and_then(|t| at.checked_sub(t))
+            .is_none_or(|s| s > 3 * PERIOD)
+    {
+        return Err("Monitoring paused or stale. No recovery requested.".into());
+    }
+    save(&home.join("memory-request.json"), &json!({"time":at}))?;
+    println!(
+        "{}",
+        json!({"result":"guarded-sweep-requested","dropbox":live["care"]["dropbox_decision"],
+        "force":false,"next_seconds":PERIOD})
+    );
+    Ok(())
 }
 pub(in crate::health) fn command(home: &Path, args: &[String]) -> Res<()> {
     match args {
@@ -724,7 +807,7 @@ pub(in crate::health) fn command(home: &Path, args: &[String]) -> Res<()> {
         }
         _ => return Err("aw care [auto-on|auto-off|quiet-on|quiet-off|restart-dropbox]".into()),
     }
-    let saved = load(&home.join(SNAP));
+    let saved = newest(home, SNAP, "live.json");
     let t = saved["time"].as_u64().unwrap_or(0);
     let fresh = (t..=t.saturating_add(3 * PERIOD)).contains(&now());
     println!(
@@ -737,6 +820,14 @@ pub(in crate::health) fn command(home: &Path, args: &[String]) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn private_growth_requires_age_floor_and_sustained_delta() {
+        let ok = |age, ram, low| private_growth(age, ram * MIB, 500 * MIB, low * MIB);
+        assert!(ok(10800, 800, 756));
+        assert!(!ok(10799, 800, 756));
+        assert!(!ok(10800, 799, 756));
+        assert!(!ok(10800, 950, 755));
+    }
     #[test]
     fn only_exact_helper_exit_is_evidence() {
         let line = "[2026-12-30 15:29:34.988][12480] [Info] App::exit APP END";

@@ -81,7 +81,7 @@ struct Monitor {
 fn event_log(home: &Path) -> VecDeque<Value> {
     let mut out = VecDeque::new();
     // Only human-readable evidence is reloaded. No eligibility, commands or handles.
-    for v in load(&home.join(SNAP))["events"]
+    for v in newest(home, SNAP, "live.json")["events"]
         .as_array()
         .into_iter()
         .flatten()
@@ -120,7 +120,7 @@ impl Monitor {
     // Read process-object counts only. Never open or close somebody else's handles.
     // A full system table can be enormous during a leak. Fall back to cheap owner
     // counts before asking the kernel for that table.
-    fn scan_owners(&mut self, ps: &[Proc], at: u64) {
+    fn scan_owners(&mut self, ps: &[Proc], at: u64, trends: &[Value]) {
         if self.checked != 0 && at >= self.checked && at - self.checked < 120 {
             return;
         }
@@ -134,7 +134,13 @@ impl Monitor {
         }
         let ids: Vec<_> = ps
             .iter()
-            .filter(|p| p.handles >= 2000 && p.pid != 0)
+            .filter(|p| {
+                p.pid != 0
+                    && (p.handles >= 2000
+                        || trends
+                            .iter()
+                            .any(|v| v["pid"] == p.pid && v["start"] == p.born))
+            })
             .map(|p| p.pid)
             .collect();
         if ids.is_empty() {
@@ -265,7 +271,17 @@ impl Monitor {
         let enabled =
             || !home.join("maintenance.paused").exists() && !home.join("handoff.pending").exists();
         let paused = !enabled();
-        self.scan_owners(&ps, at);
+        let mut trends = history::trends(home, at);
+        trends.retain(|v| {
+            ps.iter()
+                .any(|p| v["pid"] == p.pid && v["start"] == p.born && v["name"] == p.name)
+        });
+        self.scan_owners(&ps, at, &trends);
+        for v in &mut trends {
+            if let (Some(pid), Some(start)) = (v["pid"].as_u64(), v["start"].as_u64()) {
+                v["kinds"] = json!(self.classes.get(&(pid as u32, start)));
+            }
+        }
         let care = self.care.update(
             &ps,
             home,
@@ -316,9 +332,10 @@ impl Monitor {
             "all_handles":ps.iter().map(|p|p.handles as u64).sum::<u64>(),
             "top":high,"count":n,"alerts":alerts,"events":self.history,"tags":self.tags,
             "reference_scan":{"status":self.scan,"time":self.checked},
-            "explorer":load(&home.join("explorer-guard.json")),"maintenance":h["maintenance"]});
+            "trends":trends,"explorer":newest(home,"explorer-guard.json","explorer-live.json"),"maintenance":h["maintenance"]});
         history::tick(home, &ps, &out);
-        save(&home.join(SNAP), &out)
+        publish(home, SNAP, "live.json", &out);
+        Ok(())
     }
 }
 pub(super) fn watch() {
@@ -330,7 +347,8 @@ pub(super) fn watch() {
         };
         loop {
             let tick = Instant::now();
-            if monitor.run(&home).is_err() {
+            if let Err(e) = monitor.run(&home) {
+                note(&home, &format!("memory capture: {e}"));
                 monitor.seen.clear();
                 monitor.workers = Default::default();
                 monitor.collector = Default::default();
@@ -344,7 +362,7 @@ pub(super) fn watch() {
     });
 }
 pub(super) fn show(home: &Path, handles: bool) -> Res<()> {
-    let saved = load(&home.join(SNAP));
+    let saved = newest(home, SNAP, "live.json");
     let at = now();
     let fresh = saved["time"]
         .as_u64()
@@ -353,6 +371,7 @@ pub(super) fn show(home: &Path, handles: bool) -> Res<()> {
         "last_events":saved["events"],"paused":home.join("maintenance.paused").exists()});
     if fresh {
         for k in [
+            "trends",
             "alerts",
             "count",
             "top",
@@ -364,6 +383,11 @@ pub(super) fn show(home: &Path, handles: bool) -> Res<()> {
             out[k] = saved[k].clone();
         }
     }
+    out["power"] = json!(crate::power::mode(home));
+    out["explorer_fresh"] = json!(saved["explorer"]["time"]
+        .as_u64()
+        .and_then(|t| at.checked_sub(t))
+        .is_some_and(|d| d <= 155));
     if !handles {
         out["ram"] = physical::capture(&processes()?)?;
         out["tags"] = json!(physical::tags());

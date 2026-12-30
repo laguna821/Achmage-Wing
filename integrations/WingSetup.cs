@@ -5,6 +5,7 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.ServiceProcess;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -124,11 +125,148 @@ internal static class WingSetup {
         }
     }
 
+    // Fixed optional integrations. The administrator-owned journal stores only an
+    // owner SID and a known prior running state. Never replay a saved command line.
+    const string Hp = "HpTouchpointAnalyticsService";
+    const string HpKey = @"SYSTEM\CurrentControlSet\Services\" + Hp;
+    const string RunKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+    static bool Own(string key, string sid) { return Read(Receipt, key) == sid; }
+    static void SetHp(bool on, string sid) {
+        const string owner = "PowerHP";
+        bool ours = Own(owner, sid);
+        if (!ours && (!on || Read(Receipt, owner) != "")) return;
+        if (!HasService(Hp)) { if (ours && !on) Save(owner, null); return; }
+        string path = Read(HpKey, "ImagePath").Trim('"');
+        string repo = Path.Combine(Environment.SystemDirectory, @"DriverStore\FileRepository\hpanalyticscomp.inf_");
+        if (!path.StartsWith(repo, StringComparison.OrdinalIgnoreCase) ||
+            !path.EndsWith(@"\x64\TouchpointAnalyticsClientService.exe", StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(path)) return;
+        using (var key = Registry.LocalMachine.OpenSubKey(HpKey))
+        using (var svc = new ServiceController(Hp)) {
+            int start = (int)key.GetValue("Start", 0);
+            if (on && !ours) {
+                if (start != 2 || (int)key.GetValue("DelayedAutoStart", 0) != 0 ||
+                    svc.DependentServices.Length != 0) return;
+                if (svc.Status != ServiceControllerStatus.Running && svc.Status != ServiceControllerStatus.Stopped) return;
+                Save("PowerHPRunning", svc.Status == ServiceControllerStatus.Running ? "1" : "0");
+                Save(owner, sid);
+                Run(Path.Combine(Environment.SystemDirectory, "sc.exe"), "config " + Hp + " start= demand");
+                if (svc.Status == ServiceControllerStatus.Running) {
+                    svc.Stop();
+                    svc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(20));
+                }
+            } else if (!on && ours) {
+                if (start == 3) {
+                    Run(Path.Combine(Environment.SystemDirectory, "sc.exe"), "config " + Hp + " start= auto");
+                    if (Read(Receipt, "PowerHPRunning") == "1" && svc.Status == ServiceControllerStatus.Stopped) {
+                        svc.Start();
+                        svc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(20));
+                    }
+                }
+                Save(owner, null);
+                Save("PowerHPRunning", null);
+            }
+        }
+    }
+    static void SetMuse(bool on, string sid) {
+        const string owner = "PowerMuse";
+        string app = Path.Combine(Programs, @"MuseHub\current\MuseHub.exe");
+        string line = "\"" + app + "\" \"----ms-protocol:ms-encodedlaunch:App?ContractId=Windows.StartupTask&TaskId=MuseHub\"";
+        using (var key = Registry.LocalMachine.OpenSubKey(RunKey, true)) {
+            if (key == null) return;
+            if (on && Read(Receipt, owner) == "" && File.Exists(app) && Read(RunKey, "MuseHub") == line
+                && key.GetValueKind("MuseHub") == RegistryValueKind.String) {
+                Save(owner, sid);
+                key.DeleteValue("MuseHub", false);
+            } else if (!on && Own(owner, sid)) {
+                if (File.Exists(app) && key.GetValue("MuseHub") == null)
+                    key.SetValue("MuseHub", line, RegistryValueKind.String);
+                Save(owner, null);
+            }
+        }
+    }
+    static void SetDvr(bool on, string sid) {
+        const string owner = "PowerAMD";
+        bool ours = Own(owner, sid);
+        if (!ours && (!on || Read(Receipt, owner) != "")) return;
+        string file = Path.Combine(Programs, @"AMD\CNext\CNext\RSServCmd.exe");
+        if (!File.Exists(file)) { if (!on && ours) Save(owner, null); return; }
+        dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+        service.Connect();
+        dynamic task;
+        try { task = service.GetFolder(@"\").GetTask("StartDVR"); }
+        catch (System.Runtime.InteropServices.COMException ex) {
+            if (ex.ErrorCode != unchecked((int)0x80070002)) throw;
+            return;
+        } catch (FileNotFoundException) { return; }
+        dynamic actions = task.Definition.Actions;
+        if ((int)actions.Count != 1 || (int)actions[1].Type != 0 ||
+            !Same(((string)actions[1].Path).Trim('"'), file) ||
+            !String.IsNullOrEmpty((string)actions[1].Arguments)) return;
+        if (on && !ours && (bool)task.Enabled) {
+            Save(owner, sid);
+            task.Enabled = false;
+        } else if (!on && ours) {
+            if (!(bool)task.Enabled) task.Enabled = true;
+            Save(owner, null);
+        }
+    }
+    // Edge policies are protected even in HKCU on Windows 11. Respect either
+    // administrative hive and only remove a matching value we created.
+    const string EdgeKey = @"Software\Policies\Microsoft\Edge";
+    static void Edge(string mode, string sid) {
+        if (mode == "keep") return;
+        bool normal = mode == "normal";
+        string receipt = "EdgeMode_" + sid;
+        string owned = Read(Receipt, receipt);
+        using (var machine = Registry.LocalMachine.OpenSubKey(EdgeKey))
+        using (var user = Registry.CurrentUser.OpenSubKey(EdgeKey)) {
+            if (normal && owned == "") return;
+            foreach (string k in new[] { "SleepingTabsEnabled", "SleepingTabsTimeout" }) {
+                if (!normal && machine != null && machine.GetValue(k) != null) return;
+                if (!normal && owned == "" && user != null && user.GetValue(k) != null) return;
+            }
+        }
+        using (var key = Registry.CurrentUser.CreateSubKey(EdgeKey)) {
+            string previous = owned == "extreme" ? "30" : "300";
+            string delay = mode == "extreme" ? "30" : "300";
+            object active = key.GetValue("SleepingTabsEnabled");
+            object timeout = key.GetValue("SleepingTabsTimeout");
+            bool sameActive = active is int && (int)active == 1;
+            bool sameDelay = timeout is int && timeout.ToString() == previous;
+            if (normal) {
+                if (sameActive) key.DeleteValue("SleepingTabsEnabled", false);
+                if (sameDelay) key.DeleteValue("SleepingTabsTimeout", false);
+                Save(receipt, null);
+                return;
+            }
+            if (owned != "" && !(sameActive && sameDelay)) return;
+            if (owned == "" && (active != null || timeout != null)) return;
+            Save(receipt, mode);
+            try {
+                key.SetValue("SleepingTabsTimeout", Int32.Parse(delay, CultureInfo.InvariantCulture), RegistryValueKind.DWord);
+                key.SetValue("SleepingTabsEnabled", 1, RegistryValueKind.DWord);
+            } catch {
+                if (timeout == null) key.DeleteValue("SleepingTabsTimeout", false);
+                else key.SetValue("SleepingTabsTimeout", timeout, RegistryValueKind.DWord);
+                Save(receipt, owned == "" ? null : owned);
+                throw;
+            }
+        }
+    }
+    static void Vendors(bool on, string sid) {
+        SetDvr(on, sid);
+        SetMuse(on, sid);
+        SetHp(on, sid);
+    }
     // No paths, service names, general commands or user-supplied programs are accepted.
     public static int Main(string[] args) {
         int pid;
         long born;
-        if (args.Length != 5 || (args[0] != "install" && args[0] != "skip") ||
+        if ((args.Length != 5 && args.Length != 7) ||
+            (args.Length == 7 && ((args[5] != "vendors-on" && args[5] != "vendors-off" && args[5] != "keep") ||
+                (args[6] != "normal" && args[6] != "saver" && args[6] != "extreme" && args[6] != "keep"))) ||
+            (args[0] != "install" && args[0] != "skip") ||
             (args[1] != "enable" && args[1] != "restore" && args[1] != "keep") ||
             !Int32.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out pid) || pid <= 0 ||
             !Int64.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out born) || born <= 0)
@@ -149,7 +287,19 @@ internal static class WingSetup {
                 string argus = args[1] == "keep" ? null : Stage(dir, @"apps\Argus.exe", ArgusHash);
                 if (args[0] == "install" && !HasService("AchmageWingMaintenance"))
                     Run(Stage(dir, "wing-keeper.exe", KeeperHash), "install " + sid);
-                if (args[1] == "enable") return Enable(argus, sid, pid, born);
+                if (args[1] == "enable") {
+                    int result = Enable(argus, sid, pid, born);
+                    if (result != 0) return result;
+                }
+                if (args.Length == 7) Edge(args[6], sid);
+                if (args.Length == 7 && args[5] != "keep") {
+                    bool on = args[5] == "vendors-on";
+                    try { Vendors(on, sid); }
+                    catch {
+                        if (on) Vendors(false, sid);
+                        return 32;
+                    }
+                }
                 if (args[1] == "restore") Restore(argus, sid);
             }
             return 0;

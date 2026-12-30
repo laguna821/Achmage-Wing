@@ -1,8 +1,8 @@
 # Achmage Wing
 
-**[Download for Windows 11 x64 · v1.2.0](https://github.com/laguna821/Achmage-Wing/releases/download/v1.2.0/Achmage-Wing-Setup-1.2.0-x64.exe)** · [한국어](README.md) · [Field checks](docs/acceptance.md) · [Sources and licenses](THIRD-PARTY-NOTICES.md)
+**[Download for Windows 11 x64 · v1.3.0](https://github.com/laguna821/Achmage-Wing/releases/download/v1.3.0/Achmage-Wing-Setup-1.3.0-x64.exe)** · [한국어](README.md) · [Field checks](docs/acceptance.md) · [Sources and licenses](THIRD-PARTY-NOTICES.md)
 
-Choose which desktop features and file associations to enable during setup. Wing integrates with IeumOffice and Vicinae when installed separately. The 1.2.0 installer accepts upgrades from 1.0.0-dev.1, 1.0.0, 1.1.0, 1.1.1, 1.1.2 and 1.1.3. This installer is unsigned. Check the download against SHA256SUMS on the [release page](https://github.com/laguna821/Achmage-Wing/releases/tag/v1.2.0).
+Choose which desktop features and file associations to enable during setup. Wing integrates with IeumOffice and Vicinae when installed separately. The 1.3.0 installer accepts upgrades from 1.0.0-dev.1, 1.0.0, 1.1.0, 1.1.1, 1.1.2, 1.1.3 and 1.2.0. This installer is unsigned. Check the download against SHA256SUMS on the [release page](https://github.com/laguna821/Achmage-Wing/releases/tag/v1.3.0).
 
 **Win+F** expands the active tile to the work area and keeps the bar visible. The title-bar **Maximize** button fills that display and hides its bar. Press **Win+F** to return to tiling. **Win+Left / Right** keeps the current mode on the focused display. **Win+Up / Down** exchanges stacked workspaces, including expanded tiles. Exit app-controlled fullscreen video or games before swapping.
 
@@ -26,11 +26,19 @@ When Files and associations are enabled, Wing checks for stale Explorer COM host
 
 Use `aw finish-pca` for compatibility service recovery alone. This does not change either search service. The helper checks the same service instance, exclusive and excess references, installation activity, update coordinator activity and the result of recovery. It leaves the compatibility service enabled.
 
-Wing 1.2.0 combines the selected Argus and maintenance setup in one administrator prompt. After checking a real file in RustyFiles, it disables Windows Search and the existing Everything service system-wide and removes the current user's Everything startup entry. This can affect classic Outlook and Windows content search. Use `aw optimize user` to close only the current session’s Everything app and suspend its login entry without admin rights. Use `aw restore search` to restore the previous settings and `aw finish` to retry. Use `aw dashboard`, `aw health`, `aw optimize` and `aw benchmark` to monitor resources, check recovery conditions and collect a 150-second sample.
+Wing 1.3.0 combines the selected Argus and maintenance setup in one administrator prompt. After checking a real file in RustyFiles, it disables Windows Search and the existing Everything service system-wide and removes the current user's Everything startup entry. This can affect classic Outlook and Windows content search. Use `aw optimize user` to close only the current session’s Everything app and suspend its login entry without admin rights. Use `aw restore search` to restore the previous settings and `aw finish` to retry. Use `aw dashboard`, `aw health`, `aw optimize` and `aw benchmark` to monitor resources, check recovery conditions and collect a 150-second sample.
 
 The desktop installer targets the current user. It leaves Windows and the system shell in place. The optional setup step uses the visible Windows Default apps settings. Close documents and finish recording before removing Wing from **Settings → Apps → Installed apps**. If a file type still points to Wing, choose a replacement in Windows first. Removal checks ownership, restores startup and the previous taskbar, clears its index and removes listed files. Personal documents and some app preferences remain.
 
 See [build commands](README.md#소스-빌드). A short path, x64 MSVC toolchain, Windows SDK with fxc, Rustup, Git, PowerShell 7, Python 3.11+ and Unicode NSIS 3 are required. No production release is created by building this source.
+
+## Memory profiles
+
+Use `aw power panel` or `aw power status`. Choose `aw power normal`, `aw power saver` (default), or `aw power extreme`. In the saving profiles, RustyFiles starts the index on demand, caps each thumbnail cache at 32 or 8 MiB and exits after the last window and active file work finish. Search-only idle limits are 10, 3 and 1 minute respectively. These changes take effect on the next file manager launch. Supported Edge profiles use a 5-minute or 30-second sleeping tab timeout unless another policy already exists. Microsoft personal account profiles do not support this policy.
+
+`aw power vendors-on` optionally disables known NVIDIA recording settings, the AMD StartDVR task, HP Touchpoint Analytics automatic startup and the MuseHub login entry. This affects machine-wide startup and requires approval. Use `aw power vendors-off` or `aw power restore` to undo owned changes. Later user edits are preserved.
+
+`aw memory report` includes live accounting and periodic handle growth. `aw memory recover` asks the monitor for a guarded sweep. Periodic growth alone never authorizes closing a process. Optional Dropbox recovery checks the signed owner, sync state, activity, growth, 10 minutes of input inactivity, two minutes of quiet I/O and an eight-hour cooldown. No forced close or standby purge.
 
 ## File and launcher integration
 

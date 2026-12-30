@@ -44,6 +44,7 @@ jobs:
       - run: pwsh -NoProfile -File tests/default-apps.ps1
       - run: pwsh -NoProfile -File tests/vicinae.ps1
       - run: pwsh -NoProfile -File tests/diet.ps1
+      - run: pwsh -NoProfile -File tests/power.ps1
       - run: pwsh -NoProfile -File tests/maintenance.ps1
       - run: pwsh -NoProfile -File tests/task-manager.ps1
       - run: python -B -m unittest discover -s tests

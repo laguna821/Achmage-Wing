@@ -46,6 +46,7 @@ pub fn environment(cmd: &mut Command, home: &Path, cfg: &Options) {
         .env("RUSTYFILES_INSTANCE", "AchmageWing")
         .env("RUSTYFILES_INDEX", "1")
         .env("WING_DATA", home)
+        .env("WING_POWER", crate::power::mode(home))
         .env(
             "WING_NAME_INDEX",
             if on(cfg, "name_index") { "1" } else { "0" },
