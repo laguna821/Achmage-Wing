@@ -131,16 +131,30 @@ internal static class WingSetup {
     const string HpKey = @"SYSTEM\CurrentControlSet\Services\" + Hp;
     const string RunKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
     static bool Own(string key, string sid) { return Read(Receipt, key) == sid; }
+    // ImagePath is usually REG_EXPAND_SZ. Read() intentionally returns raw
+    // data, so expand only a leading SystemRoot against Windows' own path.
+    static string HpImage(string raw) {
+        string path = raw.Trim('"');
+        const string token = "%SystemRoot%";
+        if (path.StartsWith(token + @"\", StringComparison.OrdinalIgnoreCase))
+            path = Environment.GetFolderPath(Environment.SpecialFolder.Windows) + path.Substring(token.Length);
+        string repo = Path.Combine(Environment.SystemDirectory, @"DriverStore\FileRepository\hpanalyticscomp.inf_");
+        const string tail = @"\x64\TouchpointAnalyticsClientService.exe";
+        if (!path.StartsWith(repo, StringComparison.OrdinalIgnoreCase) ||
+            !path.EndsWith(tail, StringComparison.OrdinalIgnoreCase) ||
+            path.Length <= repo.Length + tail.Length) return "";
+        string folder = path.Substring(repo.Length, path.Length - repo.Length - tail.Length);
+        foreach (char c in folder)
+            if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_')) return "";
+        return path;
+    }
     static void SetHp(bool on, string sid) {
         const string owner = "PowerHP";
         bool ours = Own(owner, sid);
         if (!ours && (!on || Read(Receipt, owner) != "")) return;
         if (!HasService(Hp)) { if (ours && !on) Save(owner, null); return; }
-        string path = Read(HpKey, "ImagePath").Trim('"');
-        string repo = Path.Combine(Environment.SystemDirectory, @"DriverStore\FileRepository\hpanalyticscomp.inf_");
-        if (!path.StartsWith(repo, StringComparison.OrdinalIgnoreCase) ||
-            !path.EndsWith(@"\x64\TouchpointAnalyticsClientService.exe", StringComparison.OrdinalIgnoreCase) ||
-            !File.Exists(path)) return;
+        string path = HpImage(Read(HpKey, "ImagePath"));
+        if (path.Length == 0 || !File.Exists(path)) return;
         using (var key = Registry.LocalMachine.OpenSubKey(HpKey))
         using (var svc = new ServiceController(Hp)) {
             int start = (int)key.GetValue("Start", 0);

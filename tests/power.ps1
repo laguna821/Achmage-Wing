@@ -29,7 +29,21 @@ try{
   Update-Power 'extreme' $true
   Update-Power 'normal' $false
   if(($script:calls -join ',') -ne 'vendors-on extreme,vendors-off keep' -or (Read-Mode) -ne 'normal'){throw 'Profile dispatch'}
-  'Power profile, rollback, external edits, and batched request OK'
+  # Exercise the same resolver used by opt-in and uninstall without opening a service.
+  $src=[IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'integrations\WingSetup.cs'))
+  $begin=$src.IndexOf('static string HpImage(')
+  $end=$src.IndexOf('static void SetHp(')
+  if($begin -lt 0 -or $end -le $begin){throw 'HP path resolver unavailable'}
+  Add-Type -TypeDefinition ('using System; using System.IO; public static class WingHpTest {public '+$src.Substring($begin,$end-$begin)+'}')
+  $tail='\System32\DriverStore\FileRepository\hpanalyticscomp.inf_amd64_deadbeef\x64\TouchpointAnalyticsClientService.exe'
+  $expected=[Environment]::GetFolderPath('Windows')+$tail
+  foreach($x in @($expected,('%SystemRoot%'+$tail),('"%systemroot%'+$tail+'"'))){
+    if([WingHpTest]::HpImage($x) -ine $expected){throw 'HP service path missing'}
+  }
+  foreach($x in @(('%TEMP%'+$tail),($expected+' /other'),$expected.Replace('deadbeef','..\other'),$expected.Replace('\x64\','\other\'))){
+    if([WingHpTest]::HpImage($x)){throw 'Unexpected service path allowed'}
+  }
+  'Power profile, rollback, external edits, batched request and HP path checks OK'
 }finally{
   $env:LOCALAPPDATA=$original
   if($key){$key.Dispose()}

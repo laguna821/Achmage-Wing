@@ -2,6 +2,8 @@
 [CmdletBinding()]
 param([ValidateSet('status','panel','normal','saver','extreme','restore','vendors-on','vendors-off','initialize','record-vendors','restore-user')][string]$Action='status')
 $ErrorActionPreference='Stop'
+# PowerShell 7 callers may pass their module list to a hidden Windows PowerShell host.
+if($PSVersionTable.PSVersion.Major -eq 5){$env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules')}
 $Root=$PSScriptRoot
 $HomeDir=Join-Path $env:LOCALAPPDATA 'Achmage\Wing'
 $ModeFile=Join-Path $HomeDir 'power-mode'
@@ -68,7 +70,13 @@ function Invoke-PowerSetup([string]$Vendor,[string]$Mode){
   if($Vendor -eq 'keep' -and $Mode -eq 'keep'){return}
   $exe=Join-Path $Root 'wing-setup.exe'
   $hash=([IO.File]::ReadAllText((Join-Path $Root 'inventory.json'))|ConvertFrom-Json).'wing-setup.exe'
-  if(!$hash -or (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash -ine $hash){throw 'Wing setup integrity check failed'}
+  $sha=[Security.Cryptography.SHA256]::Create()
+  $stream=$null
+  try{
+    $stream=[IO.File]::OpenRead($exe)
+    $actual=[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')
+  }finally{if($stream){$stream.Dispose()};$sha.Dispose()}
+  if(!$hash -or $actual -ine $hash){throw 'Wing setup integrity check failed'}
   $caller=[Diagnostics.Process]::GetCurrentProcess()
   try{
     $argsList=@('skip','keep',$SidValue,$caller.Id,$caller.StartTime.ToFileTimeUtc(),$Vendor,$Mode)
