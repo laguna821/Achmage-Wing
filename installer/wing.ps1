@@ -1,8 +1,31 @@
-# Uses the packaged PowerShell 7 runtime. Nothing in status/doctor changes the desktop.
+# Uses the Windows configuration fallback. Nothing in status/doctor changes the desktop.
 [CmdletBinding()]
-param([ValidateSet('settings','defaults','start','off','rescue','status','doctor','unregister','features','configure','apply')][string]$Action='status',[switch]$Objects,[string]$Selection)
+param([ValidateSet('settings','defaults','start','off','rescue','status','doctor','unregister','features','configure','apply','stage','upgrade','finish','finish-pca','retire','verify-package','recover','dashboard')][string]$Action='status',[switch]$Objects,[string]$Selection)
 $ErrorActionPreference='Stop'
+if($PSVersionTable.PSVersion.Major -eq 5){$env:PSModulePath=Join-Path $PSHOME 'Modules'}
+function Get-WingSha256([string]$Path){
+  $sha=[Security.Cryptography.SHA256]::Create()
+  $stream=$null
+  try{
+    $stream=[IO.File]::OpenRead($Path)
+    return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')
+  }finally{if($stream){$stream.Dispose()};$sha.Dispose()}
+}
 $Root=$PSScriptRoot
+if($Action -eq 'stage'){
+  $oldDir=Join-Path $env:LOCALAPPDATA 'Programs\Achmage Wing'
+  if($Root -ine ($oldDir+'.wing-next') -or ![IO.File]::Exists("$oldDir\inventory.json")){throw 'Invalid upgrade stage'}
+  if((Get-Item -LiteralPath $oldDir).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Redirected upgrade path'}
+  $Root=$oldDir
+}
+if($Action -in 'stage','configure','upgrade','verify-package'){
+  $inventory=[IO.File]::ReadAllText("$PSScriptRoot\inventory.json")|ConvertFrom-Json
+  foreach($prop in $inventory.psobject.Properties){
+    $name=$prop.Name
+    if($name -match '(^[\\/]|:|(^|[\\/])\.\.([\\/]|$))' -or (Get-WingSha256 (Join-Path $PSScriptRoot $name)) -ine $prop.Value){throw 'Candidate integrity check failed'}
+  }
+}
+if($Action -eq 'verify-package'){return}
 $HomeDir=Join-Path $env:LOCALAPPDATA 'Achmage\Wing'
 $SettingsFile=Join-Path $HomeDir 'wing.ini'
 $OriginalFile=Join-Path $HomeDir 'original.json'
@@ -11,7 +34,7 @@ $Aw=Join-Path $Root 'aw.exe'
 $Bar=Join-Path $Root 'bar\smooth.exe'
 $Lwm=Join-Path $Root 'wm\lwm.exe'
 $Desktop=Join-Path $Root 'wm\leopardwm.exe'
-$Features=@([IO.File]::ReadAllText((Join-Path $Root 'features.json'))|ConvertFrom-Json)
+$Features=[IO.File]::ReadAllText((Join-Path $Root 'features.json'))|ConvertFrom-Json
 $Labels=[ordered]@{}
 $Needs=@{}
 foreach($feature in $Features){
@@ -31,7 +54,7 @@ function Write-WingText([string]$Target,[string]$Text){
   [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Target))
   $temp=$Target+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
   [IO.File]::WriteAllText($temp,$Text,[Text.UTF8Encoding]::new($false))
-  [IO.File]::Move($temp,$Target,$true)
+  if([IO.File]::Exists($Target)){[IO.File]::Replace($temp,$Target,[NullString]::Value)}else{[IO.File]::Move($temp,$Target)}
 }
 function Get-Layout {
   Add-Type -AssemblyName System.Windows.Forms
@@ -116,6 +139,8 @@ function Restore-Previous($old){
 function Stop-Session([bool]$Rescue,[bool]$Restore){
   $old=Read-Original
   if($Restore -or $Rescue){
+    Restore-WingMaintenance
+    Sync-WingShellRoutes $false
     Undo-WingFolders
     Sync-WingVicinae @{}
   }
@@ -167,6 +192,7 @@ function Start-Session($c){
       Start-Process -FilePath $Aw -ArgumentList '__keys' -WindowStyle Hidden
     }
     Set-WingFolders $c
+    Sync-WingShellRoutes ($c.associations -eq '1' -and $c.files -eq '1')
     try{Sync-WingVicinae $c}catch{Write-Warning ("Vicinae: "+$_.Exception.Message)}
     if($c.login -eq '1'){Set-RunValue 'AchmageWing' ('"'+$Bar+'" --wing start')}
   }catch{Stop-Session $false $true;throw}
@@ -232,6 +258,7 @@ function Get-WingDefaultState($cfg) {
 }
 function Show-Diagnostics {
   $items=@(Get-Inventory)
+  "Windows Task Manager -> $((Get-WingTaskManagerState).Label)"
   [PSCustomObject]@{Layout=(Get-Layout);WingProcesses=$items.Count;Startup=[bool](Get-RunValue 'AchmageWing');Recovery=[bool](Read-Original);BuiltInNameIndex=($cfg.name_index -eq '1')} | Format-List
   $items | Format-Table -AutoSize
   foreach($cls in 'Directory','Drive'){
@@ -245,7 +272,7 @@ function Show-Diagnostics {
   }
   $v=Get-VicinaeFiles
   if($v.installed){
-    $receipt=if(Test-Path -LiteralPath $v.receipt){[IO.File]::ReadAllText($v.receipt)|ConvertFrom-Json -AsHashtable}
+    $receipt=if(Test-Path -LiteralPath $v.receipt){[IO.File]::ReadAllText($v.receipt)|ConvertFrom-WingJson}
     "Vicinae: $($receipt.links.Count) launchers, $($receipt.aliases.Count) voice aliases"
   }
   if($Action -eq 'doctor' -and (Own-Process $Desktop)){& $Lwm query hotkeys}
@@ -264,15 +291,16 @@ function Show-Diagnostics {
     'Retained targets: inspect the service host and its trend. Never close foreign handles.'
   }
 }
-. (Join-Path $Root 'ownership.ps1')
-. (Join-Path $Root 'restore.ps1')
-. (Join-Path $Root 'settings.ps1')
-. (Join-Path $Root 'defaults-ui.ps1')
-. (Join-Path $Root 'vicinae.ps1')
+. (Join-Path $PSScriptRoot 'maintenance.ps1')
+. (Join-Path $PSScriptRoot 'ownership.ps1')
+. (Join-Path $PSScriptRoot 'restore.ps1')
+. (Join-Path $PSScriptRoot 'settings.ps1')
+. (Join-Path $PSScriptRoot 'defaults-ui.ps1')
+. (Join-Path $PSScriptRoot 'vicinae.ps1')
 $cfg=Read-Options
 Use-Environment $cfg
 $mutex=$null
-if($Action -notin 'status','doctor','features','defaults'){
+if($Action -notin 'status','doctor','features','defaults','dashboard'){
   $mutex=[Threading.Mutex]::new($false,('Local\AchmageWing.Config.'+(Get-Scope)))
   try{$owned=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
   if(!$owned){$mutex.Dispose();throw 'Another Wing configuration change is in progress.'}
@@ -291,7 +319,9 @@ switch($Action){
   'apply' {
     try{
       $next=Convert-WingSelection $Selection (Get-Layout)
+      if($next.name_index -ne '1' -or $next.files -ne '1' -or $next.menu -ne '1' -or $next.bar -ne '1'){Restore-WingMaintenance}
       Apply-Choices $next
+      if($next.argus -ne $cfg.argus){Sync-WingMachine $false ($next.argus -eq '1')}
     }catch{
       Add-Type -AssemblyName System.Windows.Forms
       [void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'Achmage Wing','OK','Error')
@@ -299,11 +329,23 @@ switch($Action){
     }
     return
   }
+  'dashboard' {Show-WingDashboard;return}
+  'stage' {
+    if(!$cfg.layout -or $cfg.scope -ne (Get-Scope)){throw 'Existing user profile is missing'}
+    Assert-AppsClosed
+    try{Stop-Session $false $false}catch{Start-Session $cfg;throw}
+    return
+  }
+  'recover' {Sync-WingShellRoutes $false;Restore-WingMaintenance;Stop-Session $false $false;return}
+  'upgrade' {Initialize-WingCloudNames;Start-Session $cfg;Repair-WingOpenCommands $cfg;return}
+  'finish' {Enable-WingMaintenance;Complete-WingUpgrade;return}
+  'finish-pca' {Install-WingKeeper;return}
+  'retire' {Complete-WingUpgrade;return}
   'configure' {Show-Settings $cfg;return}
   'start' {Start-Session $cfg;return}
   'off' {Stop-Session $false $true;return}
   'rescue' {Stop-Session $true $false;return}
-  'unregister' {Remove-Integrations;return}
+  'unregister' {Remove-Integrations;Complete-WingUpgrade;return}
 }
  }finally{
   if($mutex){$mutex.ReleaseMutex();$mutex.Dispose()}

@@ -27,6 +27,10 @@ function Get-Inventory {$script:processes}
 function Get-Process {return}
 function Own-Process {return $false}
 function Start-Process {throw 'Real launches forbidden in rollback tests'}
+function Get-Service {return}
+function Sync-WingMachine([bool]$Maintenance,[bool]$Argus){
+  if($Maintenance -or $Argus){throw 'Uninstall must only release owned registrations'}
+}
 function Unregister-Apps($keep){$script:unregistered++}
 function Register-Apps($cfg){throw 'Unexpected registration'}
 function Start-Session($cfg){

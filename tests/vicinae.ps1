@@ -35,8 +35,9 @@ try{
       $savedLink.WorkingDirectory -eq $Root -and $savedLink.IconPath -eq (Join-Path $Root $r.ico)) ('Unicode target and icon '+$r.key)
   }
   $first=[IO.File]::ReadAllText($p.config)
+  Assert-Vicinae (($first|ConvertFrom-Json -AsHashtable).providers.files.enabled -eq $false) 'Use Wing file index'
   $ep=($first|ConvertFrom-Json -AsHashtable).providers.applications.entrypoints
-  Assert-Vicinae ($ep.Count -eq 16 -and $ep['win32:aumid:microsoft.windows.explorer'].enabled -eq $false) 'Seven Wing and nine builtin entries'
+  Assert-Vicinae ($ep.Count -eq 17 -and $ep['win32:aumid:microsoft.windows.explorer'].enabled -eq $false) 'Eight Wing and nine builtin entries'
   $map=[IO.File]::ReadAllText($p.voice)|ConvertFrom-Json -AsHashtable
   Assert-Vicinae ($map['계산기'] -eq 'my calculator.lnk' -and (Test-Path -LiteralPath $map['파일탐색기'])) 'Voice links and custom choice'
   Sync-WingVicinae $c

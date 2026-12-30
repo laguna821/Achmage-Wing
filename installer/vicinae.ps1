@@ -1,8 +1,10 @@
+. (Join-Path $PSScriptRoot 'json.ps1')
 # Optional, per-user Vicinae integration. Only suppress built-ins for which
 # there is an owned, working replacement. Voice and ordinary search differ.
 function Get-WingRoutes {
   @(
     @{key='files';cmd='files';app='Wing Files';name='파일 탐색기 · RustyFiles';alias='explorer';ico='files\rustyfiles.exe';ids=@('win32:aumid:microsoft.windows.explorer');voice=@('탐색기','파일탐색기','윈도우탐색기','fileexplorer','explorer','아틀라스')}
+    @{key='name_index';cmd='lookup';app='Wing Search';name='파일 검색 · Wing Search';alias='files';ico='files\rustyfiles.exe';ids=@();voice=@('파일검색','파일 검색')}
     @{key='note';cmd='note';app='Wing Notepad';name='메모장 · Wing Notepad';alias='notepad';ico='apps\wintools.exe';ids=@('uwp:microsoft.windowsnotepad_8wekyb3d8bbwe!app');voice=@('메모장','notepad')}
     @{key='calc';cmd='calc';app='Wing Calculator';name='계산기 · Wing Calculator';alias='calc';ico='apps\wintools.exe';ids=@('uwp:microsoft.windowscalculator_8wekyb3d8bbwe!app');voice=@('계산기','calculator','calc')}
     @{key='photo';cmd='photo';app='Wing PhotoView';name='사진 · Wing PhotoView';alias='photos';ico='apps\photoview.exe';ids=@('uwp:microsoft.windows.photos_8wekyb3d8bbwe!app');voice=@('사진','사진뷰어','photos')}
@@ -73,7 +75,7 @@ namespace AchmageWing {
         result.Description = buf.ToString();
         link.GetWorkingDirectory(buf.Clear(), buf.Capacity);
         result.WorkingDirectory = buf.ToString();
-        link.GetIconLocation(buf.Clear(), buf.Capacity, out int index);
+        int index;link.GetIconLocation(buf.Clear(), buf.Capacity, out index);
         result.IconPath = buf.ToString();
         return result;
       } finally { Marshal.FinalReleaseComObject(link); }
@@ -117,13 +119,18 @@ function New-WingLink($path,$route){
     [AchmageWing.Shortcut]::Write($tmp,$exe,$Root,(Join-Path $Root $route.ico))
     if(!(Test-WingLink $tmp $route)){return $false}
     if($replace -and !(Test-WingLink $path $route)){return $false}
-    [IO.File]::Move($tmp,$path,$replace)
+    if($replace){[IO.File]::Replace($tmp,$path,[NullString]::Value)}else{[IO.File]::Move($tmp,$path)}
   }finally{if([IO.File]::Exists($tmp)){[IO.File]::Delete($tmp)}}
   Test-WingLink $path $route
 }
 # Keep the original JSONC, including comments outside the applications list.
 # The receipt records only owned entries. No launcher history or database is read.
 function Get-WingVicinaeConfig([string]$text) {
+  if($PSVersionTable.PSVersion.Major -eq 5){
+    Initialize-WingJson
+    $raw=[Wing.Json]::Section($text)
+    return [pscustomobject]@{Raw=$raw;Members=($raw|ConvertFrom-WingJson)}
+  }
   $o=[Text.Json.JsonDocumentOptions]::new()
   $o.CommentHandling=[Text.Json.JsonCommentHandling]::Skip
   $o.AllowTrailingCommas=$true
@@ -137,12 +144,12 @@ function Get-WingVicinaeConfig([string]$text) {
       $section=$next
     }
     $raw=$section.GetRawText()
-    [pscustomobject]@{Raw=$raw;Members=($raw|ConvertFrom-Json -AsHashtable -DateKind String)}
+    [pscustomobject]@{Raw=$raw;Members=($raw|ConvertFrom-WingJson)}
   }finally{$doc.Dispose()}
 }
 function Set-WingVicinaeConfig([string]$text,$changes,$record){
   $doc=Get-WingVicinaeConfig $text
-  $all=$text|ConvertFrom-Json -AsHashtable -DateKind String
+  $all=$text|ConvertFrom-WingJson
   $missing=@()
   foreach($item in 'providers','applications','entrypoints'){
     if(!$all.Contains($item)){$missing+=$item;$all=@{}}
@@ -150,9 +157,9 @@ function Set-WingVicinaeConfig([string]$text,$changes,$record){
   }
   $entries=if($missing.Count){[ordered]@{}}else{$doc.Members}
   Sync-WingValues $entries $changes $record.entries $true
-  if(!$entries.Count -and $record.insert){
-    $at=$text.IndexOf([string]$record.insert,[StringComparison]::Ordinal)
-    if($at -ge 0){return $text.Remove($at,$record.insert.Length)}
+  if(!$entries.Count -and $record["insert"]){
+    $at=$text.IndexOf([string]$record["insert"],[StringComparison]::Ordinal)
+    if($at -ge 0){return $text.Remove($at,$record["insert"].Length)}
   }
   if($missing.Count){
     if(!$entries.Count){return $text}
@@ -162,11 +169,11 @@ function Set-WingVicinaeConfig([string]$text,$changes,$record){
     $prefix=$json.Substring(1,$json.Length-2)
     if($doc.Members.Count){$prefix+=','}
     $replacement='{'+$prefix+$doc.Raw.Substring(1)
-    $record.insert=$prefix
+    $record["insert"]=$prefix
   }else{
     if($doc.Raw -match '(?m)^\s*(//|/\*)'){throw 'Vicinae entrypoints contain custom comments. Preserved.'}
     $replacement=ConvertTo-Json -InputObject $entries -Depth 50 -Compress
-    if($record.insert -and $record.insert.Contains($doc.Raw)){$record.insert=$record.insert.Replace($doc.Raw,$replacement)}
+    if($record["insert"] -and $record["insert"].Contains($doc.Raw)){$record["insert"]=$record["insert"].Replace($doc.Raw,$replacement)}
   }
   $at=$text.IndexOf($doc.Raw,[StringComparison]::Ordinal)
   if($at -lt 0 -or $at -ne $text.LastIndexOf($doc.Raw,[StringComparison]::Ordinal)){throw 'Ambiguous Vicinae provider object'}
@@ -206,19 +213,44 @@ function Write-WingConfigIfUnchanged($file,$before,$after){
   if([IO.File]::ReadAllText($file) -cne $before){throw 'Vicinae preferences changed during setup'}
   Write-WingText $file $after
 }
+# Preserve JSONC and user changes. Suppress only the duplicate file provider
+# while Wing Search has a usable, owned shortcut.
+function Set-WingFileProvider([string]$text,$record,[bool]$active){
+  $obj=$text|ConvertFrom-WingJson
+  $files=$obj.providers.files
+  $pattern='"files"\s*:\s*\{'
+  $hits=[regex]::Matches($text,$pattern)
+  $marker='"enabled":false, '
+  if($hits.Count -ne 1 -or !($files -is [Collections.IDictionary]) -or !$files.Count){return $text}
+  $at=$hits[0].Index+$hits[0].Length
+  if($record['filesSwitch']){
+    if(!$text.Substring($at).StartsWith($marker,[StringComparison]::Ordinal)){return $text}
+    if(!$active){
+      $record.Remove('filesSwitch')
+      return $text.Remove($at,$marker.Length)
+    }
+  }elseif($active -and !$files.Contains('enabled')){
+    $candidate=$text.Insert($at,$marker)
+    if(($candidate|ConvertFrom-WingJson).providers.files.enabled -eq $false){
+      $record['filesSwitch']=$true
+      return $candidate
+    }
+  }
+  return $text
+}
 function Sync-WingVicinae($c){
   $p=Get-VicinaeFiles
   $active=$c.associations -eq '1'
   $saved=Test-Path -LiteralPath $p.receipt -PathType Leaf
   if(!$active -and !$saved){return}
-  $record=if($saved){[IO.File]::ReadAllText($p.receipt)|ConvertFrom-Json -AsHashtable -DateKind String}
+  $record=if($saved){[IO.File]::ReadAllText($p.receipt)|ConvertFrom-WingJson}
           else{@{root=$Root;entries=@{};aliases=@{};links=@{}}}
   if($record.root -ne $Root){throw 'Vicinae integration belongs to another Wing installation'}
   $routes=Get-WingRoutes
   $changes=[ordered]@{};$voiceTargets=[ordered]@{};$keep=@{}
   foreach($route in $routes){
     $path=Join-Path $p.links ($route.name+'.lnk')
-    if(!$active -or $c[$route.key] -ne '1' -or !(Test-Path -LiteralPath (Join-Path $Root $route.ico) -PathType Leaf)){continue}
+    if(($route.cmd -eq 'lookup' -and $c.files -ne '1') -or !$active -or $c[$route.key] -ne '1' -or !(Test-Path -LiteralPath (Join-Path $Root $route.ico) -PathType Leaf)){continue}
     if(!(New-WingLink $path $route)){continue}
     $keep[$route.cmd]=$true
     $record.links[$route.cmd]=$true
@@ -239,15 +271,16 @@ function Sync-WingVicinae($c){
     $before=[IO.File]::ReadAllText($file)
     if($part -eq 'config'){
       $after=Set-WingVicinaeConfig $before $changes $record
+      $after=Set-WingFileProvider $after $record ([bool]$keep.lookup)
     }else{
-      $map=$before|ConvertFrom-Json -AsHashtable -DateKind String
+      $map=$before|ConvertFrom-WingJson
       $original=ConvertTo-Json -InputObject $map -Depth 10 -Compress
       Sync-WingValues $map $voiceTargets $record.aliases $false
       if((ConvertTo-Json -InputObject $map -Depth 10 -Compress) -ceq $original){continue}
       $after=ConvertTo-Json -InputObject $map -Depth 10
     }
     if($after -cne $before){
-      $null=$after|ConvertFrom-Json -AsHashtable -DateKind String
+      $null=$after|ConvertFrom-WingJson
       $changesToWrite+=@{file=$file;before=$before;after=$after}
     }
   }

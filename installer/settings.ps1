@@ -80,6 +80,23 @@ function Sync-WingTextClass($options){
     Remove-Item -LiteralPath $key -ErrorAction Stop
   }
 }
+# Older installs sent double-clicks to an already running Smooth window.
+# Only migrate those exact commands, never a user-selected handler or ProgID.
+function Repair-WingOpenCommands($options){
+  if($options.associations -ne '1'){return}
+  $changed=$false
+  foreach($tool in 'media','note','photo'){
+    if(!(Test-WingFileTool $options $tool)){continue}
+    $path="HKCU:\Software\Classes\AchmageWing.$tool\shell\open\command"
+    $key=Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+    if(!$key -or $key.GetValue('') -ine ('"'+$Root+'\bar\smooth.exe" --wing '+$tool+' "%1"')){continue}
+    $app=Join-Path $Root ('launchers\'+(Get-WingAppTitle $tool)+'.exe')
+    if(![IO.File]::Exists($app)){continue}
+    Set-Item -LiteralPath $path -Value (Get-WingOpenCommand $tool)
+    $changed=$true
+  }
+  if($changed){Notify-WingShell}
+}
 function Register-Apps($c){
   $map=$FileTypes
   foreach($tool in $map.Keys){
@@ -310,13 +327,19 @@ function Show-Settings($existing){
   $all.SetBounds(25,503,115,38);$all.add_Click({foreach($cb in $checks.Values){$cb.Checked=$true}});$form.Controls.Add($all)
   $none=New-Object Windows.Forms.Button;$none.Text=Local-Label 'Clear all|선택 해제'
   $none.SetBounds(148,503,110,38);$none.add_Click({foreach($cb in $checks.Values){$cb.Checked=$false}});$form.Controls.Add($none)
+  if($existing -and (Test-Path -LiteralPath "$Root\diet.ps1")){
+    $review=New-Object Windows.Forms.Button;$review.Text=Local-Label 'Review|다이어트'
+    $review.SetBounds(265,503,100,38)
+    $review.add_Click({Start-Process -FilePath $Aw -ArgumentList 'diet' -WindowStyle Hidden})
+    $form.Controls.Add($review)
+  }
   $cancel=New-Object Windows.Forms.Button;$cancel.Text=Local-Label 'Cancel|취소'
   $cancel.SetBounds(372,503,106,38);$cancel.DialogResult='Cancel';$form.Controls.Add($cancel)
   $ok=New-Object Windows.Forms.Button;$ok.Text=Local-Label 'Save and start|저장하고 시작'
   $ok.SetBounds(488,503,149,38);$ok.DialogResult='OK';$form.Controls.Add($ok)
   $form.AcceptButton=$ok;$form.CancelButton=$cancel
   $hint=New-Object Windows.Forms.Label;$hint.SetBounds(25,552,610,28)
-  $hint.Text=Local-Label 'Restore with aw off. Emergency desktop recovery: aw rescue.|원래 환경은 aw off, 긴급 복구는 aw rescue로 돌아갈 수 있습니다.'
+  $hint.Text=Local-Label 'Argus replaces Task Manager for this PC. Search and Argus share one approval.|Argus는 이 PC의 작업 관리자를 대체합니다. 검색과 Argus는 한 번에 승인합니다.'
   $form.Controls.Add($hint)
   try{
     if($form.ShowDialog() -ne 'OK'){if($Action -eq 'configure'){exit 2};return}

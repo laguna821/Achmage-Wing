@@ -15,7 +15,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Launcher and search expressions
-        run: cargo +stable test --locked --offline
+        run: |
+          cargo +stable fetch --locked
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          cargo +stable test --locked --offline
       - name: Isolated restore tests
         shell: pwsh
         run: |
@@ -23,5 +26,8 @@ jobs:
           ./tests/folder-rollback.ps1
           ./tests/default-apps.ps1
           ./tests/vicinae.ps1
+          ./tests/diet.ps1
+          ./tests/maintenance.ps1
+          ./tests/task-manager.ps1
       - name: Check package and release rules
         run: python -B -m unittest discover -s tests

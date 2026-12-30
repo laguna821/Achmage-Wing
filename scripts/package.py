@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import sys
 import urllib.request
 import uuid
@@ -137,7 +138,15 @@ def build():
         if name == "rustyfiles":
             cargo(paths[name], "test", "--locked", "-p", "rf-win", "--lib", "wing_")
         cargo(paths[name], "build", "--release", "--locked", *args)
-    assemble(target/"release", target/"release", artifacts)
+    # link.exe canonicalizes even a substituted drive. Use a short, isolated
+    # output path and build both embedded Task Manager helpers before the UI.
+    with tempfile.TemporaryDirectory(prefix="wing-argus-") as tmp:
+        env["CARGO_TARGET_DIR"] = tmp
+        env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"] = "link.exe"
+        cargo(paths["Argus"], "build", "--release", "--locked", "-p", "argus-service", "--bins")
+        cargo(paths["Argus"], "build", "--release", "--locked", "-p", "argus", "--bin", "argus")
+        artifacts["Argus"] = Path(tmp) / "release" / "argus.exe"
+        assemble(target/"release", target/"release", artifacts)
 
 def copy(src, rel):
     dest = PAYLOAD / rel
@@ -146,23 +155,41 @@ def copy(src, rel):
         raise RuntimeError("Missing or duplicate payload "+str(src))
     shutil.copyfile(src, dest)
 
+def build_setup_helper(payload):
+    """Bind the two maintenance images to this package before inventory generation."""
+    compiler = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    if not compiler.is_file():
+        raise RuntimeError("Windows .NET Framework x64 compiler not found")
+    template = (ROOT / "integrations/WingSetup.cs").read_text(encoding="utf-8-sig")
+    if len(VERSION.split(".")) != 3 or not all(v.isdecimal() for v in VERSION.split(".")):
+        raise RuntimeError("Expected numeric Wing version")
+    code = (template.replace("@VERSION@", VERSION)
+            .replace("@KEEPER_SHA256@", digest(payload / "wing-keeper.exe"))
+            .replace("@ARGUS_SHA256@", digest(payload / "apps/Argus.exe")))
+    with tempfile.TemporaryDirectory(prefix="wing-setup-") as temp:
+        src = Path(temp) / "WingSetup.cs"
+        src.write_text(code, encoding="utf-8-sig")
+        subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64",
+                        "/optimize+", "/warnaserror+", "/out:" + str(payload / "wing-setup.exe"),
+                        str(src)], check=True)
+
 def assemble(launcher, components, artifacts):
     PAYLOAD.mkdir(parents=True, exist_ok=False)
     copy(launcher/"aw.exe", "aw.exe")
-    for app in ("Files", "Notepad", "Calculator", "PhotoView", "Media Player", "Capture", "Argus"):
+    copy(launcher/"wing-keeper.exe","wing-keeper.exe")
+    for app in ("Files", "Search", "Notepad", "Calculator", "PhotoView", "Media Player", "Capture", "Argus"):
         copy(launcher/"wing-open.exe", f"launchers/Wing {app}.exe")
     for project, binaries in BINARIES.items():
         directory = components.parent/"x86_64-pc-windows-msvc"/components.name if project == "LeopardWM" else components
         for src, dst in binaries.items():
             copy(directory/(src+".exe"), dst+".exe")
     copy(artifacts["Argus"], "apps/Argus.exe")
-    unpack(artifacts["PowerShell"], PAYLOAD/"runtime")
-    if not (PAYLOAD/"runtime/pwsh.exe").is_file():
-        raise RuntimeError("PowerShell runtime missing")
+    build_setup_helper(PAYLOAD)
     copy(ROOT/"integrations/Objects.cs", "Objects.cs")
     copy(ROOT/"installer/features.json", "features.json")
     for file in (ROOT/"installer").glob("*.ps1"):
-        copy(file, file.name)
+        # Windows PowerShell 5.1 reads scripts without a BOM through the system codepage.
+        (PAYLOAD/file.name).write_text(file.read_text(encoding="utf-8-sig"),encoding="utf-8-sig",newline="\r\n")
     for category in ("profiles", "licenses"):
         for file in (ROOT/category).iterdir():
             copy(file, file.relative_to(ROOT))

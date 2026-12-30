@@ -8,13 +8,31 @@ use std::{
     process::{Command, ExitCode},
 };
 #[cfg(windows)]
+mod handoff;
+#[cfg(windows)]
+mod health;
+#[cfg(windows)]
+mod diet;
+#[cfg(windows)]
+mod index;
+#[cfg(windows)]
 mod keys;
+#[cfg(windows)]
+mod retire;
+#[cfg(windows)]
+mod system;
 #[cfg(test)]
 #[path = "../integrations/wing_search.rs"]
 mod wing_search;
-const HELP: &str = "Achmage Wing 1.0 • Windows 11 x64
+const HELP: &str = "Achmage Wing 1.2.0 • Windows 11 x64
+aw diet [scan|report|panel|restore] [--json]
+aw diet apply --review SHA256 --selection id,id [--json]
+aw ram detail [SNAPSHOT.rmp] [--json] | leaks [hourly] [--json] | compare [baseline] [--json]
+aw insights             Memory, snapshots and growth history
+aw care [auto-on|auto-off|quiet-on|quiet-off|restart-dropbox]
+aw ram | handles | health | dashboard | optimize [user] | benchmark | restore search | search TEXT | finish | finish-pca
 aw settings | defaults | start | status | doctor [--objects] | off | rescue
-aw files [PATH] | find TEXT [--in FOLDER] | note [FILE] | calc | photo [FILE] | media [FILE]
+aw files [PATH] | lookup | find TEXT [--in FOLDER] | note [FILE] | calc | photo [FILE] | media [FILE]
 aw shot [screen] | rec start | rec stop | monitor | left | right | swap
 aw plan COMMAND ...     Show the launch target without starting it";
 type Options = BTreeMap<String, String>;
@@ -59,6 +77,10 @@ fn plan(a: &[String]) -> Result<Launch, String> {
     let mut args = tail.to_vec();
     let (feature, exe, wait) = match (op, tail.len()) {
         ("files", 0..=1) => ("files", "files/rustyfiles.exe", false),
+        ("lookup", 0) => {
+            args = vec!["--quick-search".into()];
+            ("files", "files/rustyfiles.exe", false)
+        }
         ("find", 1 | 3) => {
             let q = &tail[0];
             if q.trim().is_empty() || q.chars().any(char::is_control) {
@@ -124,6 +146,19 @@ fn plan(a: &[String]) -> Result<Launch, String> {
         _ => return Err(HELP.into()),
     };
     if matches!(op, "files" | "note" | "photo" | "media") && !tail.is_empty() {
+        if op == "files"
+            && matches!(
+                tail[0].as_str(),
+                "shell:MyComputerFolder" | "shell:RecycleBinFolder" | "shell:HomeFolder"
+            )
+        {
+            return Ok(Launch {
+                feature,
+                exe,
+                args,
+                wait,
+            });
+        }
         if tail[0].starts_with('-') || tail[0].trim().is_empty() {
             return Err("Use a path, not a program option.".into());
         }
@@ -149,7 +184,8 @@ fn status(cmd: &mut Command) -> Result<(), String> {
     }
 }
 fn manage(root: &Path, a: &[String]) -> Result<(), String> {
-    let host = root.join("runtime/pwsh.exe");
+    let host = PathBuf::from(env::var_os("SystemRoot").ok_or("Windows missing")?)
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
     #[cfg(debug_assertions)]
     let host = env::var_os("WING_DEV_PWSH")
         .map(PathBuf::from)
@@ -160,9 +196,16 @@ fn manage(root: &Path, a: &[String]) -> Result<(), String> {
     let mut cmd = Command::new(host);
     cmd.env("POWERSHELL_TELEMETRY_OPTOUT", "1")
         .env("POWERSHELL_UPDATECHECK", "Off");
-    cmd.args(["-NoProfile", "-NonInteractive", "-Sta", "-File"])
-        .arg(root.join("wing.ps1"))
-        .arg(&a[0]);
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Sta",
+        "-ExecutionPolicy",
+        "RemoteSigned",
+        "-File",
+    ])
+    .arg(root.join("wing.ps1"))
+    .arg(&a[0]);
     if a.len() == 2 && a[0] == "apply" {
         cmd.arg("-Selection").arg(&a[1]);
     } else if a.len() == 2 {
@@ -193,9 +236,32 @@ fn run(mut a: Vec<String>) -> Result<(), String> {
         .parent()
         .unwrap()
         .to_path_buf();
+    #[cfg(windows)]
+    if matches!(op, "diet" | "insights") {
+        return diet::run(&root, &a);
+    }
+    #[cfg(windows)]
+    if let Some(result) = health::command(&root, &data()?, &a) {
+        return result;
+    }
     if (matches!(
         op,
-        "start" | "off" | "rescue" | "settings" | "defaults" | "doctor" | "status"
+        "start"
+            | "off"
+            | "rescue"
+            | "settings"
+            | "defaults"
+            | "doctor"
+            | "status"
+            | "configure"
+            | "unregister"
+            | "upgrade"
+            | "stage"
+            | "recover"
+            | "finish"
+            | "finish-pca"
+            | "retire"
+            | "dashboard"
     ) && a.len() == 1)
         || (op == "doctor" && a.len() == 2 && a[1] == "--objects")
     {
@@ -210,6 +276,11 @@ fn run(mut a: Vec<String>) -> Result<(), String> {
     let home = data()?;
     let cfg =
         parse(&fs::read_to_string(home.join("wing.ini")).map_err(|_| "Run aw settings first.")?);
+    #[cfg(windows)]
+    if op == "search" && a.len() == 2 && !a[1].trim().is_empty() {
+        print!("{}", index::ask(&root, &home, &cfg, &a[1])?);
+        return Ok(());
+    }
     #[cfg(windows)]
     if op == "__keys" {
         return keys::run(&cfg);
@@ -236,10 +307,8 @@ fn run(mut a: Vec<String>) -> Result<(), String> {
     // Portable Argus reads APPDATA/<identifier>/settings.json. Scope it to this child only.
     if app.feature == "argus" {
         let roaming = home.join("argus").join("roaming");
-        let local = home.join("argus").join("local");
         let config = roaming.join("dev.argus.taskmanager");
         fs::create_dir_all(&config).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&local).map_err(|e| e.to_string())?;
         let settings = config.join("settings.json");
         if !settings.exists() {
             use std::io::Write;
@@ -251,10 +320,15 @@ fn run(mut a: Vec<String>) -> Result<(), String> {
             file.write_all(br#"{"closeToTray":false,"trayVisible":false}"#)
                 .map_err(|e| e.to_string())?;
         }
-        cmd.env("APPDATA", roaming).env("LOCALAPPDATA", local);
+        // The protected Task Manager copy and portable Argus both read Wing's
+        // sample from the real LocalAppData. Only the portable preferences move.
+        cmd.env("APPDATA", roaming);
     }
     if app.feature == "files" {
         // Isolated instances normally skip indexing. Wing explicitly owns its local index.
+        #[cfg(windows)]
+        index::environment(&mut cmd, &home, &cfg);
+        #[cfg(not(windows))]
         cmd.env("RUSTYFILES_CONFIG_DIR", home.join("files"))
             .env("RUSTYFILES_INSTANCE", "AchmageWing")
             .env("RUSTYFILES_INDEX", "1")
@@ -276,7 +350,14 @@ fn run(mut a: Vec<String>) -> Result<(), String> {
     if app.wait {
         status(&mut cmd)
     } else {
-        cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+        #[cfg(windows)]
+        index::detach_output();
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 }
 fn main() -> ExitCode {
@@ -301,6 +382,7 @@ mod tests {
     }
     #[test]
     fn search() {
+        assert_eq!(p(&["lookup"]).unwrap().args, ["--quick-search"]);
         let x = p(&["find", "한 글&%#"]).unwrap();
         assert_eq!(
             x.args,

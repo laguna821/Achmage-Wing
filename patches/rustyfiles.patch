@@ -1,5 +1,5 @@
 diff --git a/crates/rf-app/src/folder_view.rs b/crates/rf-app/src/folder_view.rs
-index 19c5240..9402694 100644
+index 19c5240b738300c609129cd26c678a2c9916d66a..b40d60d266a32d71e8c8d3946db5f7792b22d21e 100644
 --- a/crates/rf-app/src/folder_view.rs
 +++ b/crates/rf-app/src/folder_view.rs
 @@ -4124,7 +4124,6 @@ impl FolderView {
@@ -63,7 +63,7 @@ index 19c5240..9402694 100644
 -        .detach();
 +        self.walk_sizes(dirs, cx);
      }
-
+ 
      /// Measures `dirs` by walking them on the disk (the shared workers), the running totals shown as they grow.
 @@ -18666,7 +18619,15 @@ fn search_under(
      // folder to ask Windows' search about or to walk).
@@ -88,17 +88,57 @@ index 19c5240..9402694 100644
      // says loading": each answer is waited for only so long, then the disk is walked as where nothing is indexed)
 -    let indexed = use_index && !glob && {
 +    // Names use the in-process index or scoped walk. Only explicit content searches use Windows Search.
-+    let indexed = use_index && query.trim_start().to_ascii_lowercase().starts_with("content:") && !glob && {
++    let indexed = use_index && std::env::var_os("WING_DATA").is_none() && query.trim_start().to_ascii_lowercase().starts_with("content:") && !glob && {
          let r = root.to_path_buf();
          within(Duration::from_secs(3), move || rf_win::wsearch::is_indexed(&r)).unwrap_or_else(|| {
              log::warn!("search: Windows Search did not say in 3 s whether {} is indexed; walking instead", root.display());
+diff --git a/crates/rf-app/src/lib.rs b/crates/rf-app/src/lib.rs
+index 93e41c7e28cb5a347041baadae2dec8ea35eaad8..1674644988b42fce075ab7f5ee92c985cb624281 100644
+--- a/crates/rf-app/src/lib.rs
++++ b/crates/rf-app/src/lib.rs
+@@ -198,6 +198,8 @@ mod run_names;
+ mod settings_rows;
+ mod search_kinds;
+ mod search_pipe;
++#[cfg(windows)]
++mod wing_server;
+ mod hotkey_field;
+ mod recycle_groups;
+ mod recycle_settings_view;
+@@ -1986,7 +1988,7 @@ pub fn main() {
+     // folder opens at once; the file, if one comes, is selected in it.
+     const SHELL_SELECT_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+     let shell_select = match &start {
+-        Some(Location::Path(dir)) if !rf_core::hyperdrive::is_cloud(dir) && select.is_none() && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && std::env::var_os("RUSTYFILES_INSTANCE").is_none() && rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES) => {
++        Some(Location::Path(dir)) if !rf_core::hyperdrive::is_cloud(dir) && select.is_none() && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && (std::env::var_os("RUSTYFILES_INSTANCE").is_none() || std::env::var("RUSTYFILES_INSTANCE").as_deref()==Ok("AchmageWing")) && rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES) => {
+             let (tx, rx) = std::sync::mpsc::channel();
+             // (the shell finds the window only by the ID list of the name it gave: a short form stays one here, issue 6224)
+             let dir = short_dir.map_or_else(|| dir.clone(), PathBuf::from);
+@@ -2143,6 +2145,8 @@ pub fn main() {
+     if !multi && !elevated_one_shot {
+         // the dock's file search has a pipe of its own (an older main app never sees its requests as launch arguments)
+         search_pipe::serve(ipc_tx.clone());
++        #[cfg(windows)]
++        wing_server::serve(ipc_tx.clone());
+         rf_win::handover::serve(move |m, ack| {
+             let _ = launch_tx.unbounded_send((m, ack));
+         });
+@@ -2369,7 +2373,7 @@ pub fn main() {
+             });
+         }
+         // DirectLook ayrı süreç: önceden başlatılır ki ilk Boşluk beklemesin (testlerde değil)
+-        if cx.global::<settings::Settings>().directlook_enabled && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && !bar_preview && !elevated_one_shot {
++        if !no_window && cx.global::<settings::Settings>().directlook_enabled && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && !bar_preview && !elevated_one_shot {
+             look::ipc::send(look::ipc::Msg::Wake, true);
+         }
+         // "Safely remove" / eject: let go of a drive when Windows asks (see rf_win::removal)
 diff --git a/crates/rf-app/src/quick_jump.rs b/crates/rf-app/src/quick_jump.rs
-index 4a450ab..57a846a 100644
+index 4a450abe8f10577228d7815050c606d9f69a5f5f..57a846a21298f23b5b2122ea8e48f89eebef2069 100644
 --- a/crates/rf-app/src/quick_jump.rs
 +++ b/crates/rf-app/src/quick_jump.rs
 @@ -257,6 +257,10 @@ pub(crate) fn merge_rows(
      }
-
+ 
      let mut seen = HashSet::new();
 +    #[cfg(windows)]
 +    if raw_query.contains(['|', '!', '"']) || raw_query.to_ascii_lowercase().contains("ext:") {
@@ -110,7 +150,7 @@ index 4a450ab..57a846a 100644
 @@ -277,7 +281,7 @@ pub(crate) fn merge_rows(
      (typed, scored.into_iter().map(|(_, _, _, e)| e).collect())
  }
-
+ 
 -/// Queries rustyfiles' whole-disk name index (falling back to Everything when running and no built-in root is ready).
 +/// Queries rustyfiles' whole-disk name index.
  /// Blocking: must run off the UI thread.
@@ -141,7 +181,7 @@ index 4a450ab..57a846a 100644
 @@ -331,13 +350,6 @@ fn search_disk(query: &str, mode: JumpMode, index_on: bool, include_hidden: bool
          return (entries, IndexHint::Ready);
      }
-
+ 
 -    // Fallback: if rustyfiles' index is off or still building, Everything answers in milliseconds when running.
 -    if rf_win::everything::available() {
 -        let ev_hits = rf_win::everything::search(trimmed, dirs_only, 150);
@@ -162,15 +202,15 @@ index 4a450ab..57a846a 100644
      typed_path: Option<String>,
      rows: Vec<Entry>,
 diff --git a/crates/rf-app/src/quick_search.rs b/crates/rf-app/src/quick_search.rs
-index e68b36a..9f2b5e0 100644
+index e68b36aa74f463d02b22e4cb99fa321ccaa7885b..bef4624616402fbd264430f508495a65f43d8837 100644
 --- a/crates/rf-app/src/quick_search.rs
 +++ b/crates/rf-app/src/quick_search.rs
 @@ -1297,6 +1297,26 @@ pub(crate) fn set_file_search_options(include_hidden: bool, result_limit: usize)
-
+ 
  pub(crate) fn search_files(query: &str, index_on: bool) -> FilesFound {
      let limit = FILE_RESULT_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
 +    #[cfg(windows)]
-+    if rf_win::wing_search::expression(query) || query.to_ascii_lowercase().starts_with("ext:") {
++    if rf_win::wing_search::initials(query) || rf_win::wing_search::expression(query) || query.to_ascii_lowercase().starts_with("ext:") {
 +        let status = rf_win::indexer::status();
 +        let mut index_building = index_on && status.is_empty();
 +        let mut items = Vec::new();
@@ -193,7 +233,7 @@ index e68b36a..9f2b5e0 100644
      let (used, lift) = lifts(query);
      let mut index_building = false;
 diff --git a/crates/rf-app/src/settings.rs b/crates/rf-app/src/settings.rs
-index a8bf0dd..6d1cfa9 100644
+index a8bf0ddbdab4f948e8dd3c348febeb78e34f820b..6d1cfa92adc3d5afdbaa30cca807cff9aaa3df13 100644
 --- a/crates/rf-app/src/settings.rs
 +++ b/crates/rf-app/src/settings.rs
 @@ -1417,7 +1417,7 @@ fn sync_name_index(on: bool, excluded: &[String], let_in: &[String], hard_drives
@@ -206,7 +246,7 @@ index a8bf0dd..6d1cfa9 100644
      let choices: Vec<String> = excluded.iter().chain(clouds).chain(let_in).cloned().collect();
      let drives = drives.to_vec();
 diff --git a/crates/rf-app/src/settings_spec.rs b/crates/rf-app/src/settings_spec.rs
-index 090986f..584cba1 100644
+index 090986fbe8b04a35adafe6d693e55f9ef6bbf62e..584cba1ebfaa2782377ea66435b709e8ef35727b 100644
 --- a/crates/rf-app/src/settings_spec.rs
 +++ b/crates/rf-app/src/settings_spec.rs
 @@ -645,7 +645,6 @@ pub(crate) const PLACEMENT: &[Place] = {
@@ -226,7 +266,7 @@ index 090986f..584cba1 100644
      ("preview_details", "Önizlemede dosya bilgileri", Shown::Switch),
      ("preview_folder_contents", "Önizlemede klasör içeriği", Shown::Switch),
 diff --git a/crates/rf-app/src/settings_view.rs b/crates/rf-app/src/settings_view.rs
-index 95971d1..dd7edd6 100644
+index 95971d1dc758417095963e9829fdf51a609c4711..dd7edd6a51b6d5854fb768fc151910bf5272b02c 100644
 --- a/crates/rf-app/src/settings_view.rs
 +++ b/crates/rf-app/src/settings_view.rs
 @@ -7334,13 +7334,6 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
@@ -243,8 +283,267 @@ index 95971d1..dd7edd6 100644
      // issue 1378
      v.push(section(p, t!("Disk kullanımı")));
      v.push(card(
+diff --git a/crates/rf-app/src/wing_server.rs b/crates/rf-app/src/wing_server.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..1e97d848af52205243c332f819b0f934d776b515
+--- /dev/null
++++ b/crates/rf-app/src/wing_server.rs
+@@ -0,0 +1,197 @@
++//! Local-only, bounded, request/reply bridge for Wing clients. Runs in the single index owner.
++use std::{
++    fs::File,
++    io::{Read, Write},
++    os::windows::io::FromRawHandle,
++    time::{Duration, Instant},
++};
++type H = *mut std::ffi::c_void;
++#[link(name = "kernel32")]
++unsafe extern "system" {
++    fn CreateNamedPipeW(
++        name: *const u16,
++        open: u32,
++        mode: u32,
++        max: u32,
++        out: u32,
++        input: u32,
++        timeout: u32,
++        security: *const u8,
++    ) -> H;
++    fn ConnectNamedPipe(h: H, ov: *mut u8) -> i32;
++    fn GetNamedPipeClientProcessId(h: H, pid: *mut u32) -> i32;
++    fn PeekNamedPipe(
++        h: H,
++        buf: *mut u8,
++        size: u32,
++        read: *mut u32,
++        avail: *mut u32,
++        left: *mut u32,
++    ) -> i32;
++    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> H;
++    fn QueryFullProcessImageNameW(h: H, flags: u32, path: *mut u16, len: *mut u32) -> i32;
++    fn CloseHandle(h: H) -> i32;
++    fn ProcessIdToSessionId(pid: u32, s: *mut u32) -> i32;
++}
++fn trusted(h: H, root: &std::path::Path) -> bool {
++    let (mut pid, mut session) = (0, 0);
++    let mut path = vec![0u16; 32768];
++    let mut len = path.len() as u32;
++    unsafe {
++        if GetNamedPipeClientProcessId(h, &mut pid) == 0
++            || ProcessIdToSessionId(pid, &mut session) == 0
++            || session != rf_win::single_instance::session_id()
++        {
++            return false;
++        }
++        let p = OpenProcess(0x1000, 0, pid);
++        if p.is_null() {
++            return false;
++        }
++        let ok = QueryFullProcessImageNameW(p, 0, path.as_mut_ptr(), &mut len) != 0;
++        CloseHandle(p);
++        ok && root
++            .join("aw.exe")
++            .to_string_lossy()
++            .eq_ignore_ascii_case(&String::from_utf16_lossy(&path[..len as usize]))
++    }
++}
++static CURRENT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
++static UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++fn clock()->u64{std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()}
++pub fn checking()->bool{UNTIL.load(std::sync::atomic::Ordering::Relaxed)>clock()}
++pub fn current(dir:Option<&std::path::Path>, selected:Vec<std::path::PathBuf>){
++    let Some(dir)=dir else{return};
++    let mut value=format!("ready\n{}\n",dir.display());
++    if let [item]=selected.as_slice(){value.push_str(&item.to_string_lossy());value.push('\n');}
++    if let Ok(mut c)=CURRENT.lock(){*c=value;}
++}
++fn reply(q: &str) -> String {
++    use crate::quick_search::{Target, search_files};
++    crate::search_pipe::touch();
++    if q=="::wing-arm-view" {
++        if let Ok(mut c)=CURRENT.lock(){c.clear();}
++        UNTIL.store(clock()+15,std::sync::atomic::Ordering::Relaxed);
++        return "ready\n".to_owned()
++    }
++    if q=="::wing-current-view" {
++        return CURRENT.lock().ok().filter(|c|!c.is_empty()&&checking()).map(|c|c.clone()).unwrap_or_else(||"ready\n".to_owned());
++    }
++    let status = rf_win::indexer::status();
++    let ready = status
++        .iter()
++        .filter(|(_, s, _, _)| *s == rf_win::indexer::State::Ready)
++        .count();
++    let mut result = if ready == 0 {
++        "building\n"
++    } else if ready < status.len() {
++        "partial\n"
++    } else {
++        "ready\n"
++    }
++    .to_owned();
++    if q.is_empty() {
++        return result;
++    }
++    let found = search_files(q, true);
++    for i in found.items.into_iter().take(48) {
++        if let Target::Path { path, dir } = i.target {
++            let p = path.to_string_lossy();
++            if p.contains(['\t', '\n', '\r']) || p.len() + result.len() > 60000 {
++                continue;
++            }
++            result.push_str(if dir { "d\t" } else { "f\t" });
++            result.push_str(&p);
++            result.push('\n');
++        }
++    }
++    result
++}
++pub fn serve(tx: futures::channel::mpsc::UnboundedSender<String>) {
++    let Ok(exe) = std::env::current_exe() else {
++        return;
++    };
++    let Some(root) = exe.parent().and_then(|p| p.parent()).map(|x| x.to_owned()) else {
++        return;
++    };
++    if std::env::var("RUSTYFILES_INSTANCE").as_deref() != Ok("AchmageWing")
++        || std::env::var_os("WING_DATA").is_none()
++    {
++        return;
++    }
++    let name = format!(
++        r"\\.\pipe\Achmage.Wing.Search.1.{}",
++        rf_win::single_instance::session_id()
++    )
++    .encode_utf16()
++    .chain([0])
++    .collect::<Vec<_>>();
++    let _ = std::thread::Builder::new()
++        .name("wing-search".into())
++        .spawn(move || {
++            loop {
++                let h = unsafe {
++                    CreateNamedPipeW(
++                        name.as_ptr(),
++                        0x80003,
++                        8,
++                        1,
++                        65536,
++                        8192,
++                        500,
++                        std::ptr::null(),
++                    )
++                };
++                if h as isize == -1 {
++                    break;
++                }
++                let mut file = unsafe { File::from_raw_handle(h) };
++                if unsafe { ConnectNamedPipe(h, std::ptr::null_mut()) } == 0
++                    && std::io::Error::last_os_error().raw_os_error() != Some(535)
++                {
++                    continue;
++                }
++                if !trusted(h, &root) {
++                    continue;
++                }
++                let until = Instant::now() + Duration::from_millis(300);
++                let mut buf = [0u8; 4096];
++                while Instant::now() < until {
++                    let mut size = 0;
++                    if unsafe {
++                        PeekNamedPipe(
++                            h,
++                            std::ptr::null_mut(),
++                            0,
++                            std::ptr::null_mut(),
++                            &mut size,
++                            std::ptr::null_mut(),
++                        )
++                    } == 0
++                        || size > 4096
++                    {
++                        break;
++                    }
++                    if size == 0 {
++                        std::thread::sleep(Duration::from_millis(2));
++                        continue;
++                    }
++                    if file.read_exact(&mut buf[..size as usize]).is_err() {
++                        break;
++                    }
++                    if let Ok(q) = std::str::from_utf8(&buf[..size as usize])
++                        && let Some(q) = q.strip_suffix('\n')
++                        && !q.chars().any(char::is_control)
++                    {
++                        if q == "::wing-retire-idle" {
++                            let _ = file.write_all(b"ready\n");
++                            let _ = tx.unbounded_send("\x01wing-idle-only".into());
++                        } else {
++                            let _ = file.write_all(reply(q).as_bytes());
++                        }
++                    }
++                    break;
++                }
++            }
++        });
++}
+diff --git a/crates/rf-app/src/workspace.rs b/crates/rf-app/src/workspace.rs
+index 85ed70f134b920168769ebcf8b69e4e0e049f3c8..ff37050ac29ea68fa2061d61ce2b11d3fb073866 100644
+--- a/crates/rf-app/src/workspace.rs
++++ b/crates/rf-app/src/workspace.rs
+@@ -2737,6 +2737,14 @@ pub fn route_ipc_with_ack(msg: String, cx: &mut App, done: impl FnOnce(bool, &mu
+ }
+ 
+ fn route_ipc_step(msg: String, cx: &mut App) -> RouteStep {
++    #[cfg(windows)]
++    if msg == "\x01wing-idle-only" {
++        if std::env::args().nth(1).as_deref() == Some(crate::search_pipe::START_ARG)
++            && !any_main_window(cx) && cx.windows().is_empty() {
++            crate::quit_when_idle(cx);
++        }
++        return RouteStep::Done(true);
++    }
+     // the dock's "Çıkış" (issue 410)
+     if msg.trim() == crate::search_pipe::QUIT_MSG {
+         cx.defer(crate::background::quit_all);
+@@ -2832,7 +2840,7 @@ fn route_ipc_step(msg: String, cx: &mut App) -> RouteStep {
+         None => (msg, false),
+     };
+     // Settings → `reuse_window_on_launch`: a start with no folder only brings the open window forward, no new tab
+-    if names_no_folder_for(&msg, cx.global::<crate::settings::Settings>().this_pc_opens_home) && !ours && cx.global::<crate::settings::Settings>().reuse_window_on_launch && bring_forward_open_window(cx) {
++    if names_no_folder_for(&msg, cx.global::<crate::settings::Settings>().this_pc_opens_home) && !ours && (cx.global::<crate::settings::Settings>().reuse_window_on_launch || std::env::var("RUSTYFILES_INSTANCE").as_deref()==Ok("AchmageWing")) && bring_forward_open_window(cx) {
+         crate::shell::desktop::open::mark("main: the open window was brought forward, no tab");
+         return RouteStep::Done(true);
+     }
+@@ -2890,7 +2898,14 @@ fn route_ipc_with_startup_folder(msg: String, ours: bool, startup_dir: Option<Pa
+         let (target, sel) = (loc.clone(), select.clone());
+         let ok = handle
+             .update(cx, |_, window, cx| {
+-                ws.update(cx, |w, cx| w.open_tab_beside(target, sel, true, window, cx));
++                ws.update(cx, |w, cx| {
++                    if std::env::var("RUSTYFILES_INSTANCE").as_deref()==Ok("AchmageWing")
++                        && let Some(index) = w.tab_showing(&target,cx) {
++                        w.activate(index,window,cx);
++                        if sel.is_none(){return;}
++                    }
++                    w.open_tab_beside(target, sel, true, window, cx);
++                });
+                 // In front, as Explorer's window comes: the request comes from another program (Win+E caught by the dock, the
+                 // desktop, a download manager), so this program is not the one in front and a plain request to come forward was
+                 // refused (issue 379). The switcher's way to the front tries harder and flashes the button at worst.
+@@ -15103,6 +15118,11 @@ impl Render for Workspace {
+         // Taskbar title follows the custom tab name when set, otherwise the active folder. With a plain hyphen,
+         // as Windows' own titles have ("Downloads - File Explorer"); the em dash was the odd one out on the taskbar
+         // and in Alt+Tab (discussion 861, issue #4851).
++        #[cfg(windows)]
++        if window.is_window_active() && self.picker.is_none() && crate::wing_server::checking() {
++            let view = self.active_tab().read(cx);
++            crate::wing_server::current(view.location().path(), view.selection_paths());
++        }
+         let folder_title = self.active_tab().read(cx).title(cx);
+         let title = window_title_for(self.tabs[self.active].name.as_deref(), &folder_title, cx.global::<crate::settings::Settings>().hide_app_name_in_title);
+         if title != self.last_title {
 diff --git a/crates/rf-settings/src/lib.rs b/crates/rf-settings/src/lib.rs
-index 4826f91..5c83ece 100644
+index 4826f9174e90fa969adc749fc2204e865be1ebcd..5c83eceaf33ce6035f413263285389b8287b4d69 100644
 --- a/crates/rf-settings/src/lib.rs
 +++ b/crates/rf-settings/src/lib.rs
 @@ -4006,6 +4006,14 @@ impl Settings {
@@ -261,9 +560,25 @@ index 4826f91..5c83ece 100644
 +        }
          s
      }
-
+ 
+diff --git a/crates/rf-win/src/default_fm_undo.rs b/crates/rf-win/src/default_fm_undo.rs
+index c96c963ac89c068bf45bf77f517e29dfe0c2eeb6..2c0b8ca57fb7cf7b44cf36a3b83e5b62f2640197 100644
+--- a/crates/rf-win/src/default_fm_undo.rs
++++ b/crates/rf-win/src/default_fm_undo.rs
+@@ -182,6 +182,11 @@ pub fn disable(classes_root: &str) -> anyhow::Result<()> {
+ }
+ 
+ pub fn is_enabled(classes_root: &str) -> bool {
++    if classes_root == CLASSES && std::env::var("RUSTYFILES_INSTANCE").as_deref() == Ok("AchmageWing") {
++        let Some(root)=std::env::current_exe().ok().and_then(|p|p.parent()?.parent().map(|v|v.to_owned())) else {return false};
++        let expected=format!("\"{}\" \"%1\"", root.join(r"launchers\Wing Files.exe").display());
++        return CURRENT_USER.open(format!(r"{classes_root}\Folder\shell\open\command")).and_then(|k|k.get_string("")).is_ok_and(|s|s.eq_ignore_ascii_case(&expected));
++    }
+     CURRENT_USER
+         .open(format!(r"{classes_root}\Folder\shell\open\command"))
+         .and_then(|k| k.get_string(""))
 diff --git a/crates/rf-win/src/lib.rs b/crates/rf-win/src/lib.rs
-index 7d2c391..22d123c 100644
+index 7d2c39194180fe80e4a8b86931f8f80fa0bcf6ce..22d123c8ce11395391ea53434ac88eef799cdbc4 100644
 --- a/crates/rf-win/src/lib.rs
 +++ b/crates/rf-win/src/lib.rs
 @@ -58,7 +58,8 @@ pub mod fastdelete;
@@ -277,7 +592,7 @@ index 7d2c391..22d123c 100644
  pub mod overlays;
  pub mod press_activate;
 diff --git a/crates/rf-win/src/nameindex.rs b/crates/rf-win/src/nameindex.rs
-index 1b35060..cca18e2 100644
+index 1b35060c13525327365d6bf6f05fbd07a3f3d876..cca18e2b6635722a983b4b7c9a0f369881314b21 100644
 --- a/crates/rf-win/src/nameindex.rs
 +++ b/crates/rf-win/src/nameindex.rs
 @@ -985,7 +985,7 @@ impl Index {
@@ -292,7 +607,7 @@ index 1b35060..cca18e2 100644
 @@ -1666,6 +1666,31 @@ mod tests {
          n
      }
-
+ 
 +    #[test]
 +    fn wing_korean_name_index_and_changes() {
 +        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -322,20 +637,22 @@ index 1b35060..cca18e2 100644
      fn builds_and_finds_case_insensitively() {
          let root = tree("find");
 diff --git a/crates/rf-win/src/search/matcher.rs b/crates/rf-win/src/search/matcher.rs
-index 76a0203..578d283 100644
+index 76a0203820659028adc6b84ea52eff3368537a70..ee2f578a7ec18c705f5d4fccb379c366d8078e68 100644
 --- a/crates/rf-win/src/search/matcher.rs
 +++ b/crates/rf-win/src/search/matcher.rs
-@@ -10,6 +10,8 @@ pub(crate) fn fold(s: &str) -> Vec<char> {
+@@ -10,6 +10,10 @@ pub(crate) fn fold(s: &str) -> Vec<char> {
  }
-
+ 
  pub enum Matcher {
 +    #[cfg(windows)]
 +    Wing(crate::wing_search::Query<Matcher>),
++    #[cfg(windows)]
++    Initials(String),
      All,
      Substr {
          chars: Vec<char>,
-@@ -25,9 +27,17 @@ pub enum Matcher {
-
+@@ -25,10 +29,20 @@ pub enum Matcher {
+ 
  impl Matcher {
      pub fn new(pattern: &str) -> Self {
 +        #[cfg(windows)]
@@ -351,19 +668,24 @@ index 76a0203..578d283 100644
 -            return Matcher::Ext(Box::new(Matcher::new(&f.name)), f);
 +            return Matcher::Ext(Box::new(Matcher::atom(&f.name)), f);
          }
++        #[cfg(windows)]
++        if crate::wing_search::initials(pattern){return Matcher::Initials(pattern.to_owned());}
          let chars = fold(pattern.trim());
          if chars.is_empty() {
-@@ -46,6 +56,8 @@ impl Matcher {
-
+             Matcher::All
+@@ -46,6 +60,10 @@ impl Matcher {
+ 
      pub fn is_match(&self, name: &str) -> bool {
          match self {
 +            #[cfg(windows)]
 +            Matcher::Wing(query) => query.matches(|m| m.is_match(name)),
++            #[cfg(windows)]
++            Matcher::Initials(q) => crate::wing_search::initial_match(name,q),
              Matcher::All => true,
              Matcher::Substr { chars, ascii } => {
                  if name.is_ascii() {
 diff --git a/crates/rf-win/src/shell.rs b/crates/rf-win/src/shell.rs
-index bba7ac0..ec78d40 100644
+index bba7ac0d86258bc41089b0bf8200309e5dff4c86..ec78d40808d0477c439bce5c2bd54e29e8292ef9 100644
 --- a/crates/rf-win/src/shell.rs
 +++ b/crates/rf-win/src/shell.rs
 @@ -206,6 +206,9 @@ fn is_run_dialog_path(path: &Path) -> bool {
@@ -376,9 +698,22 @@ index bba7ac0..ec78d40 100644
      // Issue 5076: Win32 path normalisation strips trailing dots and spaces from every component, so a file inside a folder like
      // `Inc.` fails to open under its plain path (and `SHCreateItemFromParsingName` rejects `\\?\` paths too). Resolve to the 8.3
      // short path first, or return a clear error when short names are disabled on the volume.
+diff --git a/crates/rf-win/src/single_instance.rs b/crates/rf-win/src/single_instance.rs
+index 556cc450734c3925175c4f5acc7a4b73299137d2..5d6bacf227559c3b355a574ff9e823576e6d3325 100644
+--- a/crates/rf-win/src/single_instance.rs
++++ b/crates/rf-win/src/single_instance.rs
+@@ -24,7 +24,7 @@ use crate::wide::wide;
+ /// the same reason: after an update the old main app that is still running sends `stop`, `reload` and `ping` to the name it knows, and
+ /// a dock that listens under a new one would be deaf to it (and a second dock would be started beside it). Two sessions can still not
+ /// meet, because every other session carries its number.
+-const SESSION_SCOPED: &[&str] = &["rustyfiles-dock"];
++const SESSION_SCOPED: &[&str] = &["rustyfiles-dock", "rustyfiles-AchmageWing", "rustyfiles-AchmageWing-search"];
+ 
+ /// The sessions that keep the old, session-less names of the scoped groups.
+ const LEGACY_SESSIONS: u32 = 1;
 diff --git a/crates/rf-win/src/wing_open.rs b/crates/rf-win/src/wing_open.rs
 new file mode 100644
-index 0000000..2876973
+index 0000000000000000000000000000000000000000..2876973139805ab96d7859bae621d7cf9f2a4879
 --- /dev/null
 +++ b/crates/rf-win/src/wing_open.rs
 @@ -0,0 +1,218 @@
@@ -602,10 +937,10 @@ index 0000000..2876973
 +}
 diff --git a/crates/rf-win/src/wing_search.rs b/crates/rf-win/src/wing_search.rs
 new file mode 100644
-index 0000000..6b9de7b
+index 0000000000000000000000000000000000000000..7f028ec2c13301589fc7c23b21bf01baaad5cec6
 --- /dev/null
 +++ b/crates/rf-win/src/wing_search.rs
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,111 @@
 +//! Compiled once per search. Matching stays in the RustyFiles process.
 +//! Spaces are AND, pipes are OR, an initial ! excludes, and quotes group a phrase.
 +//! Each atom is compiled by the same filename/glob/extension matcher as a folder walk.
@@ -650,7 +985,9 @@ index 0000000..6b9de7b
 +    }
 +
 +    pub fn matches(&self, check: impl Fn(&T) -> bool) -> bool {
-+        self.0.iter().any(|group| group.iter().all(|(neg, term)| check(term) != *neg))
++        self.0
++            .iter()
++            .any(|group| group.iter().all(|(neg, term)| check(term) != *neg))
 +    }
 +}
 +
@@ -684,4 +1021,34 @@ index 0000000..6b9de7b
 +        assert!(!expression("*.pdf"));
 +        assert!(expression("보고서 !임시"));
 +    }
++}
++
++pub fn initials(pattern: &str) -> bool {
++    !pattern.is_empty()
++        && pattern
++            .chars()
++            .all(|c| "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ".contains(c))
++}
++
++pub fn initial_match(name: &str, pattern: &str) -> bool {
++    const FIRST: [char; 19] = [
++        'ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ',
++        'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ',
++    ];
++    if name.is_ascii() {
++        return false;
++    }
++    let text: String = name
++        .chars()
++        .map(|c| match c {
++            '가'..='힣' => FIRST[((c as u32 - 0xac00) / 588) as usize],
++            x => x,
++        })
++        .collect();
++    text.contains(pattern)
++}
++#[test]
++fn wing_korean_initials() {
++    assert!(initials("ㅎㅇ") && initial_match("주간회의록.md", "ㅎㅇ"));
++    assert!(!initials("") && !initial_match("게임", "ㅎㅎ"));
 +}

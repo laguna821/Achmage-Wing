@@ -62,6 +62,12 @@ fn wing_rows(l: &mut List, group: u64) {
         l.button(label("All default apps|기본 앱 전체"),"",label("Windows settings|Windows 설정"),Act::Url("ms-settings:defaultapps".into()));
     }
     if group == 2 {
+        l.section(label("Wing resources|Wing 자원 관리"));
+        l.button(label("System diet|시스템 다이어트"),label("Review startup, usage and restore changes|자동 시작 · 90일 사용 기록 · 선택 적용과 복원"),label("Review|검토"),Act::Wing("diet",0));
+        l.button(label("Memory and trends|메모리와 장기 추세"),label("RAMMap, memory growth and comparisons|RAMMap 상세 · 누수 후보 · 전후 비교"),label("Open|열기"),Act::Wing("insights",0));
+        l.button(label("Resource usage and history|자원 사용량과 정리 기록"),label("CPU, memory, search and recovery|CPU · 메모리 · 색인 · 자동 복구"),label("Open|열기"),Act::Wing("dashboard",0));
+        l.button(label("Check and optimize|안전 정리"),label("Keep open files and transfers|열린 파일과 진행 중인 작업을 보호합니다"),label("Check|검사"),Act::Wing("optimize",0));
+        l.button(label("Restore Windows Search|Windows 검색 복원"),label("Use the previous indexing settings|설치 전 검색 서비스와 자동 시작을 복원합니다"),label("Restore|복원"),Act::Wing("restore-search",0));
         if d.original[18] { l.button(label("Save recording|녹화 저장"),"",label("Stop|녹화 중지"),Act::Wing("stop",0)); }
         if d.original[20] { l.button("Argus",label("Processes and resources|실행 중인 앱과 자원 사용량"),label("Open|열기"),Act::Wing("monitor",0)); }
     }

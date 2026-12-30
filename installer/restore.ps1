@@ -23,7 +23,7 @@ function Save-Choices {
   # When upgrading, never replace the pre-install value of an existing type,
   # including an explicitly missing value. Add only newly supported types.
   $prior=if(Test-Path -LiteralPath $TypeReceipt){
-    [IO.File]::ReadAllText($TypeReceipt)|ConvertFrom-Json -AsHashtable
+    [IO.File]::ReadAllText($TypeReceipt)|ConvertFrom-WingJson
   }else{@{}}
   $changed=$false
   foreach($tool in $FileTypes.Keys){
@@ -107,11 +107,31 @@ function Clear-NameIndex {
 function Remove-Integrations {
   Assert-AppsClosed
   Confirm-DefaultSwitch
+  if (Test-Path -LiteralPath (Join-Path $HomeDir 'diet')) {
+    & $Aw diet restore --json | Out-Null
+    if ($LASTEXITCODE) {throw 'Diet recovery incomplete. The installed app and recovery records were kept.'}
+  }
+  # Leave Wing and its recovery files in place if restoration was declined.
+  Sync-WingMachine $false $false
   Stop-Session $false $true
+  if(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue){
+    & $Aw __remove
+    if($LASTEXITCODE){throw 'Wing maintenance removal incomplete'}
+  }
   Wait-WingExit
   Assert-AppsClosed
   Unregister-Apps
   Clear-NameIndex
+  $cloudMarker=Join-Path $HomeDir 'wing-cloud-11.json'
+  $cloudSettings=Join-Path $HomeDir 'files\settings.toml'
+  if([IO.File]::Exists($cloudMarker)){
+    $line=([IO.File]::ReadAllText($cloudMarker)|ConvertFrom-Json).line
+    if([IO.File]::Exists($cloudSettings) -and $line -ceq ("index_clouds = ['"+(Join-Path $env:USERPROFILE 'Dropbox')+"']")){
+      $text=[IO.File]::ReadAllText($cloudSettings)
+      if(($text -split '\r?\n') -ccontains $line){Write-WingText $cloudSettings ($text.Replace($line,'index_clouds = []'))}
+    }
+    [IO.File]::Delete($cloudMarker)
+  }
   Remove-WingPath
   foreach($p in $SettingsFile,$TypeReceipt){
     if(Test-Path -LiteralPath $p){[IO.File]::Delete($p)}

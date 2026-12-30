@@ -1,10 +1,10 @@
 diff --git a/crates/core/src/config.rs b/crates/core/src/config.rs
-index a8e1a50..2ccc9ba 100644
+index a8e1a501846ef02316f14f62fa9ab382bbf3113a..2ccc9ba624db873327667ce13a10ad64f6e2ea15 100644
 --- a/crates/core/src/config.rs
 +++ b/crates/core/src/config.rs
 @@ -16,6 +16,7 @@ macro_rules! choice {
  }
-
+ 
  choice!(Edge { Bottom, Top });
 +choice!(SwitchLayout { Auto, Stacked, SideBySide });
  choice!(
@@ -29,13 +29,13 @@ index a8e1a50..2ccc9ba 100644
              icon_size: 26.0,
              magnify: true,
 diff --git a/crates/platform/src/wins.rs b/crates/platform/src/wins.rs
-index 3bf62bb..d0cb8b3 100644
+index 3bf62bb8ede7e057c4e03465d6b432dbad6ff37a..d0cb8b3d90601bcd9647fa1bac7a0209b6cf62c6 100644
 --- a/crates/platform/src/wins.rs
 +++ b/crates/platform/src/wins.rs
 @@ -396,6 +396,13 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
      r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom
  }
-
+ 
 +// A managed Wing window keeps its resizing frame in fullscreen. Compare
 +// DWM's visible bounds, not the invisible resize margins or a maximized rect.
 +fn wing_monitor_fit(frame: RECT, monitor: RECT) -> bool {
@@ -90,7 +90,7 @@ index 3bf62bb..d0cb8b3 100644
          let screen = RECT { left: 0, top: 0, right: 2560, bottom: 1600 };
          let over = RECT { left: -7, top: -7, right: 2567, bottom: 1607 };
 diff --git a/crates/shell/src/acts.rs b/crates/shell/src/acts.rs
-index c413777..e142f01 100644
+index c413777ff581d9dc35f4928d28236c0e66b354b6..ff942caf6fca21ede911aa6f37550022cd8a5d10 100644
 --- a/crates/shell/src/acts.rs
 +++ b/crates/shell/src/acts.rs
 @@ -39,6 +39,7 @@ impl App {
@@ -122,7 +122,19 @@ index c413777..e142f01 100644
              Act::Url(u) => {
                  self.expect();
                  self.close(false);
-@@ -376,6 +384,13 @@ impl App {
+@@ -363,7 +371,10 @@ impl App {
+             Act::Reveal(p) => {
+                 self.expect();
+                 self.close(false);
+-                util::thread("open", move || util::reveal(&p));
++                let wing = crate::wing_options::installed("files");
++                util::thread("open", move || {
++                    if !wing || !crate::wing_options::show_file(&p){util::reveal(&p)}
++                });
+             }
+             Act::Copy(t) => {
+                 if self.copy(&t) {
+@@ -376,6 +387,13 @@ impl App {
                  self.set_field(None);
                  self.set(|c| c.weather.town = Some(t));
              }
@@ -136,7 +148,7 @@ index c413777..e142f01 100644
              Act::Set(f) => self.set(|c| f(c)),
              Act::Autostart(on) => {
                  if let Err(e) = crate::install::set_autostart(on) {
-@@ -431,6 +446,9 @@ impl App {
+@@ -431,6 +449,9 @@ impl App {
      }
      /// A click on an app: start it, bring it forward, put it away, or go to its next window.
      fn app(&mut self, id: &str, monitor: isize) {
@@ -146,7 +158,7 @@ index c413777..e142f01 100644
          let w = self.windows_of(id, monitor);
          let front = w.iter().position(|h| *h == self.st.active);
          let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
-@@ -470,6 +488,14 @@ impl App {
+@@ -470,6 +491,14 @@ impl App {
      fn launch(&mut self, id: String, admin: bool) {
          self.expect();
          self.close(false);
@@ -162,7 +174,7 @@ index c413777..e142f01 100644
          util::thread("launch", move || {
              apps::launch(&id, admin);
 diff --git a/crates/shell/src/app.rs b/crates/shell/src/app.rs
-index 208c439..869b044 100644
+index 208c439fb46b5a565f4cf06576a9483da1e47dbb..869b044b5e73e232e3e243a101a37b0de6d4182d 100644
 --- a/crates/shell/src/app.rs
 +++ b/crates/shell/src/app.rs
 @@ -62,6 +62,7 @@ pub enum Tick {
@@ -218,7 +230,7 @@ index 208c439..869b044 100644
              Ev::Drag(h, at) => self.dragged(h, at),
              Ev::Ask(h, n, a) => self.asked(h, n, a),
 @@ -1223,6 +1236,7 @@ impl App {
-
+ 
      fn monitors(&self) -> Vec<util::Monitor> {
          let all = util::monitors();
 +        crate::wing::set_displays(&all);
@@ -236,7 +248,7 @@ index 208c439..869b044 100644
              s.reserve(&self.st, on);
          }
 @@ -1390,7 +1405,8 @@ impl App {
-
+ 
      /// Read the list of windows and match them with apps.
      pub fn windows(&mut self) {
 -        let list = self.lister.list();
@@ -248,7 +260,7 @@ index 208c439..869b044 100644
 @@ -2237,6 +2253,12 @@ impl App {
      }
  }
-
+ 
 +// Wing uses the system work area for Win+F. A deliberately immersive
 +// tile still reaches the physical panel and hides this monitor's bar.
 +fn reserve_strip(hide: Hide, wing: bool) -> bool {
@@ -261,7 +273,7 @@ index 208c439..869b044 100644
 @@ -2265,6 +2287,14 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
  mod tests {
      use super::*;
-
+ 
 +    #[test]
 +    fn wing_keeps_space_when_covered_but_respects_always_hidden() {
 +        assert!(reserve_strip(Hide::Never, true));
@@ -274,7 +286,7 @@ index 208c439..869b044 100644
      fn step_aside_survives_native_start_menu_until_focus_leaves() {
          // Enter game mode when a fullscreen game covers a screen.
 diff --git a/crates/shell/src/input.rs b/crates/shell/src/input.rs
-index 669cb05..edf4f35 100644
+index 669cb05c28a412061739e2f80d59c8bd659c7441..edf4f355895c24194d813969a21721e38dfb1545 100644
 --- a/crates/shell/src/input.rs
 +++ b/crates/shell/src/input.rs
 @@ -257,6 +257,11 @@ impl App {
@@ -403,8 +415,29 @@ index 669cb05..edf4f35 100644
          self.st.selected = 0;
          self.dirty |= topic::VIEW | topic::EDIT;
          if self.waiting(Tick::Switcher) {
+diff --git a/crates/shell/src/jobs.rs b/crates/shell/src/jobs.rs
+index 380cf07ad013b24ce7192ee5de7f0bd82e1d8f5d..b3189441273a02ee843c08f0ded8b92d6328aff9 100644
+--- a/crates/shell/src/jobs.rs
++++ b/crates/shell/src/jobs.rs
+@@ -302,6 +302,16 @@ pub fn files(link: &Link, query: String) {
+         const MAX: usize = 8;
+         // Something else may be typed in the meantime.
+         let current = || QUERY.load(SeqCst) == turn;
++        if crate::wing_options::installed("files") && crate::wing_options::installed("name_index") {
++            std::thread::sleep(std::time::Duration::from_millis(110));
++            if !current(){return}
++            static IN_FLIGHT: std::sync::Mutex<()> = std::sync::Mutex::new(());
++            let Ok(_lock)=IN_FLIGHT.lock() else{return};
++            if !current(){return}
++            let hits = crate::wing_options::search_files(&query, MAX);
++            if current(){ link.send(Msg::Files(query,hits)); }
++            return;
++        }
+         let mut hits = os::files::search(&query, MAX).unwrap_or_default();
+         if current() {
+             link.send(Msg::Files(query.clone(), hits.clone()));
 diff --git a/crates/shell/src/main.rs b/crates/shell/src/main.rs
-index 17e1f94..61d842d 100644
+index 17e1f940f7401ea99ae5f45d106e45cf018e1635..61d842d2a9cdb5ba055f87630d6c31b13d3bea1c 100644
 --- a/crates/shell/src/main.rs
 +++ b/crates/shell/src/main.rs
 @@ -1,5 +1,7 @@
@@ -448,7 +481,7 @@ index 17e1f94..61d842d 100644
          // A program without a console can still write to the one it was started from.
          let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
 diff --git a/crates/shell/src/search.rs b/crates/shell/src/search.rs
-index 759ab9d..9f7d72f 100644
+index 759ab9d08c42c4b67567aa9c1132a49a7f619181..9f7d72f7b141d22e73414499f1de49aadef1c54a 100644
 --- a/crates/shell/src/search.rs
 +++ b/crates/shell/src/search.rs
 @@ -120,7 +120,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
@@ -461,11 +494,11 @@ index 759ab9d..9f7d72f 100644
          ("Sleep", g::MOON, Act::Session(Session::Sleep)),
          ("Restart", g::RESTART, Act::Session(Session::Restart)),
 diff --git a/crates/shell/src/state.rs b/crates/shell/src/state.rs
-index 4514b94..a3877c1 100644
+index 4514b94a00359ff3246e7206c1cdcf8c74ba4085..a3877c1084582d7527a6a622a4fbccccc12a4547 100644
 --- a/crates/shell/src/state.rs
 +++ b/crates/shell/src/state.rs
 @@ -75,6 +75,10 @@ pub enum Menu {
-
+ 
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
  pub enum Page {
 +    WingDesktop,
@@ -485,7 +518,7 @@ index 4514b94..a3877c1 100644
 +    }
 +    pub const ALL: [Page; 15] = [Page::WingDesktop, Page::WingFiles, Page::WingCapture, Page::WingRecovery, Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
  }
-
+ 
  #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 @@ -151,6 +158,8 @@ pub enum Claude {
  /// What happens when something is clicked.
@@ -513,7 +546,7 @@ index 4514b94..a3877c1 100644
              main: 0,
              claude_ready: false,
 diff --git a/crates/shell/src/views/home.rs b/crates/shell/src/views/home.rs
-index a5a2f0a..62f1883 100644
+index a5a2f0aa128ff9b85ccfd4745f72ee7765fa07e5..62f1883b03ae7b465a0845d52991cc22465fd1f5 100644
 --- a/crates/shell/src/views/home.rs
 +++ b/crates/shell/src/views/home.rs
 @@ -63,7 +63,7 @@ pub fn draw(ui: &mut Ui) {
@@ -526,7 +559,7 @@ index a5a2f0a..62f1883 100644
          let b = head.cut_right(36.0).center(30.0, 30.0);
          ui.p.fill(b, 15.0, c.accent.alpha(0.18));
 diff --git a/crates/shell/src/views/menu.rs b/crates/shell/src/views/menu.rs
-index e011462..c6a0285 100644
+index e01146255ede838711e45c311ba2f9a45aa06a98..c6a02851c69e301668308e2fe4e776c0ccd8eeed 100644
 --- a/crates/shell/src/views/menu.rs
 +++ b/crates/shell/src/views/menu.rs
 @@ -91,8 +91,20 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
@@ -552,7 +585,7 @@ index e011462..c6a0285 100644
                  None,
                  i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
 diff --git a/crates/shell/src/views/quick.rs b/crates/shell/src/views/quick.rs
-index d623e12..73781e3 100644
+index d623e129ee996893170662d33fe07913d2de0f11..73781e3c0df788b5f36247255d6445c08e0e95fc 100644
 --- a/crates/shell/src/views/quick.rs
 +++ b/crates/shell/src/views/quick.rs
 @@ -228,7 +228,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
@@ -565,13 +598,13 @@ index d623e12..73781e3 100644
      if let Some(b) = &st.battery {
          ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, c.text);
 diff --git a/crates/shell/src/views/settings.rs b/crates/shell/src/views/settings.rs
-index c857878..dfb55e0 100644
+index c857878f8186bc01ad5091ee9c65faebf73e1572..dfb55e0cdf92491e2735e025a52b50522e91b7ec 100644
 --- a/crates/shell/src/views/settings.rs
 +++ b/crates/shell/src/views/settings.rs
 @@ -17,8 +17,14 @@ const NAV: f32 = 216.0;
  const ROW_PAD: f32 = 16.0;
  const ROW_RADIUS: f32 = 14.0;
-
+ 
 +include!("wing_pages.rs");
 +
  fn page(p: Page) -> (char, &'static str) {
@@ -680,7 +713,7 @@ index c857878..dfb55e0 100644
              l.section(smooth_core::APP);
              let u = &st.update;
 diff --git a/crates/shell/src/views/switcher.rs b/crates/shell/src/views/switcher.rs
-index 0a3145f..d508374 100644
+index 0a3145f5f4cdf4f3cbb44667b1876bc514230a8b..d508374a2ff35598140b5f707ec93c8845315cc2 100644
 --- a/crates/shell/src/views/switcher.rs
 +++ b/crates/shell/src/views/switcher.rs
 @@ -36,6 +36,10 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -734,7 +767,7 @@ index 0a3145f..d508374 100644
          ui.out.thumbs.push((*hwnd, shot));
 -    }
  }
-
+ 
 +include!("wing_switcher.rs");
 +
  #[cfg(test)]
@@ -742,10 +775,10 @@ index 0a3145f..d508374 100644
      use super::*;
 diff --git a/crates/shell/src/views/wing_pages.rs b/crates/shell/src/views/wing_pages.rs
 new file mode 100644
-index 0000000..95a639d
+index 0000000..4ae3354
 --- /dev/null
 +++ b/crates/shell/src/views/wing_pages.rs
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,81 @@
 +// In the Smooth settings view, reuse its native rows, keyboard focus and scroll container.
 +fn wing_rows(l: &mut List, group: u64) {
 +    use crate::wing_options::{catalog, draft, label};
@@ -810,6 +843,12 @@ index 0000000..95a639d
 +        l.button(label("All default apps|기본 앱 전체"),"",label("Windows settings|Windows 설정"),Act::Url("ms-settings:defaultapps".into()));
 +    }
 +    if group == 2 {
++        l.section(label("Wing resources|Wing 자원 관리"));
++        l.button(label("System diet|시스템 다이어트"),label("Review startup, usage and restore changes|자동 시작 · 90일 사용 기록 · 선택 적용과 복원"),label("Review|검토"),Act::Wing("diet",0));
++        l.button(label("Memory and trends|메모리와 장기 추세"),label("RAMMap, memory growth and comparisons|RAMMap 상세 · 누수 후보 · 전후 비교"),label("Open|열기"),Act::Wing("insights",0));
++        l.button(label("Resource usage and history|자원 사용량과 정리 기록"),label("CPU, memory, search and recovery|CPU · 메모리 · 색인 · 자동 복구"),label("Open|열기"),Act::Wing("dashboard",0));
++        l.button(label("Check and optimize|안전 정리"),label("Keep open files and transfers|열린 파일과 진행 중인 작업을 보호합니다"),label("Check|검사"),Act::Wing("optimize",0));
++        l.button(label("Restore Windows Search|Windows 검색 복원"),label("Use the previous indexing settings|설치 전 검색 서비스와 자동 시작을 복원합니다"),label("Restore|복원"),Act::Wing("restore-search",0));
 +        if d.original[18] { l.button(label("Save recording|녹화 저장"),"",label("Stop|녹화 중지"),Act::Wing("stop",0)); }
 +        if d.original[20] { l.button("Argus",label("Processes and resources|실행 중인 앱과 자원 사용량"),label("Open|열기"),Act::Wing("monitor",0)); }
 +    }
@@ -823,7 +862,7 @@ index 0000000..95a639d
 +}
 diff --git a/crates/shell/src/views/wing_switcher.rs b/crates/shell/src/views/wing_switcher.rs
 new file mode 100644
-index 0000000..5a577c4
+index 0000000000000000000000000000000000000000..5a577c432950c5127e13f3a565b4fb847ad57d49
 --- /dev/null
 +++ b/crates/shell/src/views/wing_switcher.rs
 @@ -0,0 +1,244 @@
@@ -1073,7 +1112,7 @@ index 0000000..5a577c4
 +}
 diff --git a/crates/shell/src/wing-features.json b/crates/shell/src/wing-features.json
 new file mode 100644
-index 0000000..1cbc851
+index 0000000000000000000000000000000000000000..1cbc851ee96aa1a274e7779759090672c198b7b3
 --- /dev/null
 +++ b/crates/shell/src/wing-features.json
 @@ -0,0 +1,26 @@
@@ -1098,14 +1137,14 @@ index 0000000..1cbc851
 +  {"key":"key_shot","group":2,"label":"Capture shortcut|화면 캡처 단축키","detail":"Win + Shift + S|Win + Shift + S","needs":"shot","stacked":false},
 +  {"key":"record","group":2,"label":"Screen recording|화면 녹화","detail":"Stop and save with aw rec stop.|녹화 중지와 저장은 aw rec stop","needs":"","stacked":false},
 +  {"key":"key_record","group":2,"label":"Recording shortcut|녹화 단축키","detail":"Win + Shift + R|Win + Shift + R","needs":"record","stacked":false},
-+  {"key":"argus","group":2,"label":"Argus monitor|Argus 자원 관리","detail":"Starts on demand.|필요할 때만 실행합니다.","needs":"","stacked":false},
++  {"key":"argus","group":2,"label":"Argus Task Manager|Argus 작업 관리자","detail":"Also opens from Ctrl+Alt+Delete on this PC.|이 PC에서 Ctrl+Alt+Delete의 작업 관리자도 Argus로 엽니다.","needs":"","stacked":false},
 +  {"key":"key_monitor","group":2,"label":"Monitor shortcut|자원 관리 단축키","detail":"Ctrl + Shift + Esc|Ctrl + Shift + Esc","needs":"argus","stacked":false},
 +  {"key":"associations","group":1,"label":"Folder and file associations|폴더와 파일 연결","detail":"When enabled, Notepad opens TXT and LOG. IeumOffice opens Markdown and supported documents.|메모장을 켜면 TXT와 LOG가 메모장으로 열립니다. MD와 지원 문서는 이음오피스로 열립니다.","needs":"","stacked":false,"ieumOffice":{"extensions":["docx","odt","xlsx","xlsm","xls","csv","tsv","ods","pptx","pdf","md","markdown","txt","json","html","htm","xmind","hwp","hwpx","epub","drawio","dio","vsdx","whiteboard","voicenote","excalidraw","png","jpg","jpeg","webp","gif","bmp","mm","twd","doc","dot","ppt"],"doubleExtensions":["drawio.svg","drawio.png","excalidraw.svg","excalidraw.png"]}},
 +  {"key":"login","group":3,"label":"Start at sign-in|로그인 시 시작","detail":"|","needs":"","stacked":false}
 +]
 diff --git a/crates/shell/src/wing.rs b/crates/shell/src/wing.rs
 new file mode 100644
-index 0000000..79c3b3f
+index 0000000000000000000000000000000000000000..79c3b3f6e6dd7480179164fbcace71cf5a489d44
 --- /dev/null
 +++ b/crates/shell/src/wing.rs
 @@ -0,0 +1,179 @@
@@ -1290,10 +1329,10 @@ index 0000000..79c3b3f
 +}
 diff --git a/crates/shell/src/wing_options.rs b/crates/shell/src/wing_options.rs
 new file mode 100644
-index 0000000..4375443
+index 0000000..b232a40
 --- /dev/null
 +++ b/crates/shell/src/wing_options.rs
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,179 @@
 +//! Native Smooth settings. Keep an edit in memory until the user applies or discards it.
 +use serde_json::Value;
 +use std::os::windows::process::CommandExt;
@@ -1409,7 +1448,7 @@ index 0000000..4375443
 +            return Ok(());
 +        }
 +        "undo" => { state.selected = state.original.clone(); return Ok(()); }
-+        "apply" | "defaults" | "files" | "note" | "photo" | "media" | "calc" | "monitor" | "off" | "rescue" | "shot" | "record" | "stop" => {}
++        "apply" | "defaults" | "dashboard" | "diet" | "insights" | "optimize" | "restore-search" | "benchmark" | "files" | "note" | "photo" | "media" | "calc" | "monitor" | "off" | "rescue" | "shot" | "record" | "stop" => {}
 +        _ => return Err(invalid()),
 +    }
 +    let path = std::env::current_exe()?;
@@ -1418,6 +1457,7 @@ index 0000000..4375443
 +    child.creation_flags(0x08000000);
 +    match command {
 +        "apply" => { child.arg("__apply").arg(state.pack()); }
++        "restore-search" => { child.args(["restore","search"]); }
 +        "record" => { child.args(["rec", "start"]); }
 +        "stop" => { child.args(["rec", "stop"]); }
 +        _ => { child.arg(command); }
@@ -1441,4 +1481,34 @@ index 0000000..4375443
 +        d.stacked = true;
 +        assert!(d.enabled(5) && d.enabled(6));
 +    }
++}
++
++fn wing_command() -> Option<std::process::Command> {
++    let exe = std::env::current_exe().ok()?;
++    let mut cmd = std::process::Command::new(exe.parent()?.parent()?.join("aw.exe"));
++    cmd.creation_flags(0x08000000);
++    Some(cmd)
++}
++pub fn show_file(path:&str) -> bool {
++    std::path::Path::new(path).is_absolute() && wing_command().is_some_and(|mut cmd|cmd.args(["files",path]).status().is_ok_and(|s|s.success()))
++}
++pub fn search_files(q:&str, limit:usize) -> Vec<smooth_platform::files::Hit> {
++    let Some(out)=wing_command().and_then(|mut c|c.args(["search",q]).output().ok()) else{return vec![]};
++    if !out.status.success(){return vec![]}
++    parse_results(&String::from_utf8_lossy(&out.stdout),limit)
++}
++fn parse_results(text:&str,limit:usize)->Vec<smooth_platform::files::Hit>{
++    text.lines().skip(1).filter_map(|line|{
++        let (kind,path)=line.split_once('\t')?;
++        let p=std::path::Path::new(path);
++        if !p.is_absolute() || !matches!(kind,"d"|"f") || path.chars().any(char::is_control){return None}
++        Some(smooth_platform::files::Hit{name:p.file_name()?.to_string_lossy().into_owned(),path:path.to_owned(),folder:kind=="d"})
++    }).take(limit).collect()
++}
++#[test]
++fn wing_search_reply(){
++    let x=parse_results("ready\nf\tC:\\보고서 최종.pdf\nd\tD:\\연구실\nf\tbad\n",8);
++    assert_eq!(x.len(),2);
++    assert_eq!(x[0].name,"보고서 최종.pdf");
++    assert!(x[1].folder);
 +}

@@ -70,3 +70,8 @@ action = "ignore"
 [[window_rules]]
 match_executable = "aw.exe"
 action = "ignore"
+
+# A transient download notice must never become a column, even before Wing starts.
+[[window_rules]]
+match_executable = "alnotify.exe"
+action = "ignore"

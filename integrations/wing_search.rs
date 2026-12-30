@@ -42,7 +42,9 @@ impl<T> Query<T> {
     }
 
     pub fn matches(&self, check: impl Fn(&T) -> bool) -> bool {
-        self.0.iter().any(|group| group.iter().all(|(neg, term)| check(term) != *neg))
+        self.0
+            .iter()
+            .any(|group| group.iter().all(|(neg, term)| check(term) != *neg))
     }
 }
 
@@ -76,4 +78,34 @@ mod tests {
         assert!(!expression("*.pdf"));
         assert!(expression("보고서 !임시"));
     }
+}
+
+pub fn initials(pattern: &str) -> bool {
+    !pattern.is_empty()
+        && pattern
+            .chars()
+            .all(|c| "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ".contains(c))
+}
+
+pub fn initial_match(name: &str, pattern: &str) -> bool {
+    const FIRST: [char; 19] = [
+        'ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ',
+        'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ',
+    ];
+    if name.is_ascii() {
+        return false;
+    }
+    let text: String = name
+        .chars()
+        .map(|c| match c {
+            '가'..='힣' => FIRST[((c as u32 - 0xac00) / 588) as usize],
+            x => x,
+        })
+        .collect();
+    text.contains(pattern)
+}
+#[test]
+fn wing_korean_initials() {
+    assert!(initials("ㅎㅇ") && initial_match("주간회의록.md", "ㅎㅇ"));
+    assert!(!initials("") && !initial_match("게임", "ㅎㅎ"));
 }

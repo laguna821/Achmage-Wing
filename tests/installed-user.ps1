@@ -39,8 +39,13 @@ $inventory=Get-Content -LiteralPath "$install\inventory.json" -Raw|ConvertFrom-J
 $ids=@()
 if($RequireVicinae){
   if(!$v.installed){throw 'Vicinae installation missing'}
-  $ids=@(& "$env:LOCALAPPDATA\Programs\Vicinae\bin\vicinae.exe" cmd ls)
-  if($LASTEXITCODE -ne 0){throw 'Could not read Vicinae command list'}
+  $encoding=[Console]::OutputEncoding
+  try{
+    # Vicinae prints UTF-8 paths even in a hidden shell with a Korean legacy code page.
+    [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+    $ids=@(& "$env:LOCALAPPDATA\Programs\Vicinae\bin\vicinae.exe" cmd ls)
+    if($LASTEXITCODE -ne 0){throw 'Could not read Vicinae command list'}
+  }finally{[Console]::OutputEncoding=$encoding}
 }
 $ok=0
 foreach($r in Get-WingRoutes){
@@ -56,7 +61,7 @@ foreach($r in Get-WingRoutes){
   }
   $ok++
 }
-if($ok -ne 7){throw 'Expected seven independent launchers'}
+if($ok -ne 8){throw 'Expected eight independent launchers'}
 foreach($kind in 'Directory','Drive'){
   $shell=Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\$kind\shell"
   $handler=Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\$kind\shell\open\command"

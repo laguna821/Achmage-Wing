@@ -10,6 +10,7 @@ fn route(exe: &Path, args: &[OsString]) -> Option<&'static str> {
     let name = exe.file_stem()?.to_str()?.to_ascii_lowercase();
     let command = match name.as_str() {
         "wing files" => "files",
+        "wing search" => "lookup",
         "wing notepad" => "note",
         "wing calculator" => "calc",
         "wing photoview" => "photo",
@@ -20,6 +21,15 @@ fn route(exe: &Path, args: &[OsString]) -> Option<&'static str> {
     };
     match args {
         [] => Some(command),
+        [path]
+            if command == "files"
+                && matches!(
+                    path.to_str(),
+                    Some("shell:MyComputerFolder" | "shell:RecycleBinFolder" | "shell:HomeFolder")
+                ) =>
+        {
+            Some(command)
+        }
         [path]
             if matches!(command, "files" | "note" | "photo" | "media")
                 && Path::new(path).is_absolute() =>
@@ -64,6 +74,7 @@ mod tests {
     fn restrict_operations_and_preserve_file_arguments() {
         for (name, op) in [
             ("Files", "files"),
+            ("Search", "lookup"),
             ("Notepad", "note"),
             ("Calculator", "calc"),
             ("PhotoView", "photo"),

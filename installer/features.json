@@ -19,7 +19,7 @@
   {"key":"key_shot","group":2,"label":"Capture shortcut|화면 캡처 단축키","detail":"Win + Shift + S|Win + Shift + S","needs":"shot","stacked":false},
   {"key":"record","group":2,"label":"Screen recording|화면 녹화","detail":"Stop and save with aw rec stop.|녹화 중지와 저장은 aw rec stop","needs":"","stacked":false},
   {"key":"key_record","group":2,"label":"Recording shortcut|녹화 단축키","detail":"Win + Shift + R|Win + Shift + R","needs":"record","stacked":false},
-  {"key":"argus","group":2,"label":"Argus monitor|Argus 자원 관리","detail":"Starts on demand.|필요할 때만 실행합니다.","needs":"","stacked":false},
+  {"key":"argus","group":2,"label":"Argus Task Manager|Argus 작업 관리자","detail":"Also opens from Ctrl+Alt+Delete on this PC.|이 PC에서 Ctrl+Alt+Delete의 작업 관리자도 Argus로 엽니다.","needs":"","stacked":false},
   {"key":"key_monitor","group":2,"label":"Monitor shortcut|자원 관리 단축키","detail":"Ctrl + Shift + Esc|Ctrl + Shift + Esc","needs":"argus","stacked":false},
   {"key":"associations","group":1,"label":"Folder and file associations|폴더와 파일 연결","detail":"When enabled, Notepad opens TXT and LOG. IeumOffice opens Markdown and supported documents.|메모장을 켜면 TXT와 LOG가 메모장으로 열립니다. MD와 지원 문서는 이음오피스로 열립니다.","needs":"","stacked":false,"ieumOffice":{"extensions":["docx","odt","xlsx","xlsm","xls","csv","tsv","ods","pptx","pdf","md","markdown","txt","json","html","htm","xmind","hwp","hwpx","epub","drawio","dio","vsdx","whiteboard","voicenote","excalidraw","png","jpg","jpeg","webp","gif","bmp","mm","twd","doc","dot","ppt"],"doubleExtensions":["drawio.svg","drawio.png","excalidraw.svg","excalidraw.png"]}},
   {"key":"login","group":3,"label":"Start at sign-in|로그인 시 시작","detail":"|","needs":"","stacked":false}

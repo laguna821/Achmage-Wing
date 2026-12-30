@@ -113,7 +113,7 @@ pub fn act(command: &str, index: usize) -> std::io::Result<()> {
             return Ok(());
         }
         "undo" => { state.selected = state.original.clone(); return Ok(()); }
-        "apply" | "defaults" | "files" | "note" | "photo" | "media" | "calc" | "monitor" | "off" | "rescue" | "shot" | "record" | "stop" => {}
+        "apply" | "defaults" | "dashboard" | "diet" | "insights" | "optimize" | "restore-search" | "benchmark" | "files" | "note" | "photo" | "media" | "calc" | "monitor" | "off" | "rescue" | "shot" | "record" | "stop" => {}
         _ => return Err(invalid()),
     }
     let path = std::env::current_exe()?;
@@ -122,6 +122,7 @@ pub fn act(command: &str, index: usize) -> std::io::Result<()> {
     child.creation_flags(0x08000000);
     match command {
         "apply" => { child.arg("__apply").arg(state.pack()); }
+        "restore-search" => { child.args(["restore","search"]); }
         "record" => { child.args(["rec", "start"]); }
         "stop" => { child.args(["rec", "stop"]); }
         _ => { child.arg(command); }
@@ -145,4 +146,34 @@ mod tests {
         d.stacked = true;
         assert!(d.enabled(5) && d.enabled(6));
     }
+}
+
+fn wing_command() -> Option<std::process::Command> {
+    let exe = std::env::current_exe().ok()?;
+    let mut cmd = std::process::Command::new(exe.parent()?.parent()?.join("aw.exe"));
+    cmd.creation_flags(0x08000000);
+    Some(cmd)
+}
+pub fn show_file(path:&str) -> bool {
+    std::path::Path::new(path).is_absolute() && wing_command().is_some_and(|mut cmd|cmd.args(["files",path]).status().is_ok_and(|s|s.success()))
+}
+pub fn search_files(q:&str, limit:usize) -> Vec<smooth_platform::files::Hit> {
+    let Some(out)=wing_command().and_then(|mut c|c.args(["search",q]).output().ok()) else{return vec![]};
+    if !out.status.success(){return vec![]}
+    parse_results(&String::from_utf8_lossy(&out.stdout),limit)
+}
+fn parse_results(text:&str,limit:usize)->Vec<smooth_platform::files::Hit>{
+    text.lines().skip(1).filter_map(|line|{
+        let (kind,path)=line.split_once('\t')?;
+        let p=std::path::Path::new(path);
+        if !p.is_absolute() || !matches!(kind,"d"|"f") || path.chars().any(char::is_control){return None}
+        Some(smooth_platform::files::Hit{name:p.file_name()?.to_string_lossy().into_owned(),path:path.to_owned(),folder:kind=="d"})
+    }).take(limit).collect()
+}
+#[test]
+fn wing_search_reply(){
+    let x=parse_results("ready\nf\tC:\\보고서 최종.pdf\nd\tD:\\연구실\nf\tbad\n",8);
+    assert_eq!(x.len(),2);
+    assert_eq!(x[0].name,"보고서 최종.pdf");
+    assert!(x[1].folder);
 }

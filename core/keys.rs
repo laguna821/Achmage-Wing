@@ -149,9 +149,7 @@ pub fn run(cfg: &Options) -> Result<(), String> {
             flags |= 1 << i;
         }
     }
-    if flags == 0 {
-        return Ok(());
-    }
+
     let exe = env::current_exe().map_err(|e| e.to_string())?;
     unsafe {
         let e = CreateEventW(null_mut(), 1, 0, event().as_ptr());
@@ -170,6 +168,8 @@ pub fn run(cfg: &Options) -> Result<(), String> {
             CloseHandle(e);
             return Err("Windows rejected the Wing shortcut handler".into());
         }
+        let _handoff = super::handoff::listen(cfg);
+        super::health::watch();
         let token = e as usize;
         std::thread::spawn(move || {
             WaitForSingleObject(token as Handle, u32::MAX);

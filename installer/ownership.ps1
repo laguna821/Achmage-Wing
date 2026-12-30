@@ -33,6 +33,12 @@ function Remove-WingPath {
   [IO.File]::Delete($PathReceipt)
 }
 function Assert-AppsClosed {
+  if((Test-Path -LiteralPath "$Root\wing-keeper.exe") -and (Own-Process "$Root\files\rustyfiles.exe")){
+    # The RustyFiles UI thread checks for windows and running file operations.
+    # A visible or busy instance always blocks replacement.
+    $null=& $Aw search '::wing-retire-idle'
+    for($i=0;$i -lt 24 -and (Own-Process "$Root\files\rustyfiles.exe");$i++){Start-Sleep -Milliseconds 125}
+  }
   $open=@(Get-Inventory|Where-Object Name -NotIn 'smooth','leopardwm','leopardwm-watchdog','lwm','leopardwm-cli','pwsh')
   if($open.Count){throw ('Save your work and close Wing apps before removal: '+(($open.Name|Select-Object -Unique) -join ', '))}
 }

@@ -1,0 +1,1362 @@
+diff --git a/locales/ar-SA/performance.json b/locales/ar-SA/performance.json
+index 0c8a200..ca0ad6e 100644
+--- a/locales/ar-SA/performance.json
++++ b/locales/ar-SA/performance.json
+@@ -295,6 +295,54 @@
+     }
+   },
+   "memory": {
++    "wing": {
++      "snapshot": "RAMMap snapshot",
++      "detailsHint": "See Details for file and driver groups",
++      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
++      "mapped": "Mapped files",
++      "shareable": "Shareable",
++      "tables": "Page tables",
++      "pte": "System PTE",
++      "locked": "Driver locked",
++      "meta": "Metadata",
++      "stack": "Kernel stacks",
++      "remaining": "Session and other",
++      "standby": "Reusable standby",
++      "appFiles": "Mapped by location",
++      "dlls": "Resident DLLs",
++      "cacheFiles": "Data and cache files",
++      "drivers": "Driver images",
++      "poolTags": "Large pool tags",
++      "mapNote": "File groups overlap. Windows can reclaim clean file pages under pressure. Shared files and pool tags do not identify a sole owner. Snapshot values are separate from live usage.",
++      "registry": "مفتاح السجل",
++      "processType": "عملية",
++      "title": "ذاكرة Wing",
++      "used": "قيد الاستخدام والمعدلة",
++      "private": "الذاكرة الخاصة",
++      "outside": "خارج الذاكرة الخاصة",
++      "nonpaged": "المجمع غير المقسم",
++      "paged": "المجمع المقيم المقسم",
++      "system": "ذاكرة النظام المؤقتة والرمز وبرامج التشغيل",
++      "modified": "الصفحات المعدلة",
++      "other": "مشتركة أو غير مصنفة",
++      "handles": "إجمالي المقابض",
++      "alerts": "للفحص",
++      "processes": "عملية",
++      "retained": "مراجع يُحتمل أنها منتهية",
++      "permission": "يلزم إذن المسؤول",
++      "watch": "قيد المراقبة",
++      "checking": "قيد التحقق",
++      "paused": "التنظيف متوقف مؤقتًا",
++      "reclaimed": "تأكد الإنهاء",
++      "blocked": "لم يتأكد الإنهاء",
++      "gone": "لم يعد ظاهرًا",
++      "settled": "دون الحد",
++      "tags": "أبرز علامات المجمع",
++      "top": "أكثر العمليات امتلاكًا للمقابض",
++      "history": "التغييرات والتنظيف",
++      "stale": "في انتظار قياس حديث من Wing.",
++      "note": "قد يشمل الباقي صفحات مشتركة وجداول صفحات. يُحتسب الضغط مرة واحدة. ذاكرة الاستعداد متاحة."
++    },
+     "sub": "{used} / {total} {unit} ({percent}%)",
+     "usage": "استخدام الذاكرة",
+     "legendInUse": "قيد الاستخدام {value}",
+diff --git a/locales/de-DE/performance.json b/locales/de-DE/performance.json
+index 7f3b3e1..a0e0823 100644
+--- a/locales/de-DE/performance.json
++++ b/locales/de-DE/performance.json
+@@ -279,6 +279,54 @@
+     }
+   },
+   "memory": {
++    "wing": {
++      "snapshot": "RAMMap snapshot",
++      "detailsHint": "See Details for file and driver groups",
++      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
++      "mapped": "Mapped files",
++      "shareable": "Shareable",
++      "tables": "Page tables",
++      "pte": "System PTE",
++      "locked": "Driver locked",
++      "meta": "Metadata",
++      "stack": "Kernel stacks",
++      "remaining": "Session and other",
++      "standby": "Reusable standby",
++      "appFiles": "Mapped by location",
++      "dlls": "Resident DLLs",
++      "cacheFiles": "Data and cache files",
++      "drivers": "Driver images",
++      "poolTags": "Large pool tags",
++      "mapNote": "File groups overlap. Windows can reclaim clean file pages under pressure. Shared files and pool tags do not identify a sole owner. Snapshot values are separate from live usage.",
++      "registry": "Registrierungsschlüssel",
++      "processType": "Prozess",
++      "title": "Wing-Speicheranalyse",
++      "used": "In Verwendung und geändert",
++      "private": "Private Arbeitssätze",
++      "outside": "Übriger Speicher",
++      "nonpaged": "Nicht ausgelagerter Pool",
++      "paged": "Residenter ausgelagerter Pool",
++      "system": "Systemcache, Code und Treiber",
++      "modified": "Geänderte Seiten",
++      "other": "Gemeinsam oder ungeklärt",
++      "handles": "Handles gesamt",
++      "alerts": "Auffällig",
++      "processes": "Prozesse",
++      "retained": "Vermutlich beendete Referenzen",
++      "permission": "Administratorrechte erforderlich",
++      "watch": "Beobachtung",
++      "checking": "Prüfung",
++      "paused": "Bereinigung pausiert",
++      "reclaimed": "Beendet",
++      "blocked": "Ende unbestätigt",
++      "gone": "Nicht mehr erfasst",
++      "settled": "Unter Grenzwert",
++      "tags": "Größte nicht ausgelagerte Tags",
++      "top": "Prozesse mit den meisten Handles",
++      "history": "Verlauf und Bereinigung",
++      "stale": "Warten auf aktuelle Wing-Daten.",
++      "note": "Der Rest kann gemeinsame Seiten und Seitentabellen enthalten. Komprimierter Speicher wird einmal gezählt. Standby ist verfügbar."
++    },
+     "sub": "{used} / {total} {unit} ({percent} %)",
+     "usage": "Speichernutzung",
+     "legendInUse": "In Verwendung {value}",
+diff --git a/locales/en-US/performance.json b/locales/en-US/performance.json
+index fbe20a1..9dfd115 100644
+--- a/locales/en-US/performance.json
++++ b/locales/en-US/performance.json
+@@ -279,6 +279,54 @@
+     }
+   },
+   "memory": {
++    "wing": {
++      "snapshot": "RAMMap snapshot",
++      "detailsHint": "See Details for file and driver groups",
++      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
++      "mapped": "Mapped files",
++      "shareable": "Shareable",
++      "tables": "Page tables",
++      "pte": "System PTE",
++      "locked": "Driver locked",
++      "meta": "Metadata",
++      "stack": "Kernel stacks",
++      "remaining": "Session and other",
++      "standby": "Reusable standby",
++      "appFiles": "Mapped by location",
++      "dlls": "Resident DLLs",
++      "cacheFiles": "Data and cache files",
++      "drivers": "Driver images",
++      "poolTags": "Large pool tags",
++      "mapNote": "File groups overlap. Windows can reclaim clean file pages under pressure. Shared files and pool tags do not identify a sole owner. Snapshot values are separate from live usage.",
++      "registry": "Registry key",
++      "processType": "Process",
++      "title": "Wing memory breakdown",
++      "used": "In use + modified",
++      "private": "Private working sets",
++      "outside": "Outside private sets",
++      "nonpaged": "Nonpaged pool",
++      "paged": "Resident paged pool",
++      "system": "System cache, code & drivers",
++      "modified": "Modified pages",
++      "other": "Shared or unclassified",
++      "handles": "All handles",
++      "alerts": "Flagged",
++      "processes": "processes",
++      "retained": "Possibly exited references",
++      "permission": "Admin rights needed",
++      "watch": "Monitoring",
++      "checking": "Checking eligibility",
++      "paused": "Cleanup paused",
++      "reclaimed": "Exit confirmed",
++      "blocked": "Exit unconfirmed",
++      "gone": "No longer seen",
++      "settled": "Below threshold",
++      "tags": "Top nonpaged tags",
++      "top": "Largest handle owners",
++      "history": "Recent changes and cleanup",
++      "stale": "Waiting for a current Wing sample.",
++      "note": "The remainder can include shared pages and page tables. Compression is counted once. Standby is available."
++    },
+     "sub": "{used} / {total} {unit} ({percent}%)",
+     "usage": "Memory usage",
+     "legendInUse": "In use {value}",
+diff --git a/locales/es-ES/performance.json b/locales/es-ES/performance.json
+index ba0b567..8f15af0 100644
+--- a/locales/es-ES/performance.json
++++ b/locales/es-ES/performance.json
+@@ -283,6 +283,54 @@
+     }
+   },
+   "memory": {
++    "wing": {
++      "snapshot": "RAMMap snapshot",
++      "detailsHint": "See Details for file and driver groups",
++      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
++      "mapped": "Mapped files",
++      "shareable": "Shareable",
++      "tables": "Page tables",
++      "pte": "System PTE",
++      "locked": "Driver locked",
++      "meta": "Metadata",
++      "stack": "Kernel stacks",
++      "remaining": "Session and other",
++      "standby": "Reusable standby",
++      "appFiles": "Mapped by location",
++      "dlls": "Resident DLLs",
++      "cacheFiles": "Data and cache files",
++      "drivers": "Driver images",
++      "poolTags": "Large pool tags",
++      "mapNote": "File groups overlap. Windows can reclaim clean file pages under pressure. Shared files and pool tags do not identify a sole owner. Snapshot values are separate from live usage.",
++      "registry": "Clave del Registro",
++      "processType": "Proceso",
++      "title": "Memoria de Wing",
++      "used": "En uso y modificada",
++      "private": "Memoria privada",
++      "outside": "Fuera de la privada",
++      "nonpaged": "Grupo no paginado",
++      "paged": "Grupo paginado residente",
++      "system": "Caché, código y controladores",
++      "modified": "Páginas modificadas",
++      "other": "Compartida o sin clasificar",
++      "handles": "Identificadores",
++      "alerts": "En revisión",
++      "processes": "procesos",
++      "retained": "Referencias posiblemente terminadas",
++      "permission": "Requiere administrador",
++      "watch": "En seguimiento",
++      "checking": "Comprobando",
++      "paused": "Limpieza pausada",
++      "reclaimed": "Salida confirmada",
++      "blocked": "Salida sin confirmar",
++      "gone": "Ya no se observa",
++      "settled": "Bajo el umbral",
++      "tags": "Etiquetas no paginadas",
++      "top": "Más identificadores",
++      "history": "Cambios y limpieza",
++      "stale": "Esperando datos recientes de Wing.",
++      "note": "El resto puede incluir páginas compartidas y tablas de páginas. La compresión se cuenta una vez. La memoria en espera está disponible."
++    },
+     "sub": "{used} / {total} {unit} ({percent} %)",
+     "usage": "Uso de memoria",
+     "legendInUse": "En uso {value}",
+diff --git a/locales/fr-FR/performance.json b/locales/fr-FR/performance.json
+index b74da67..ebd3796 100644
+--- a/locales/fr-FR/performance.json
++++ b/locales/fr-FR/performance.json
+@@ -283,6 +283,54 @@
+     }
+   },
+   "memory": {
++    "wing": {
++      "snapshot": "RAMMap snapshot",
++      "detailsHint": "See Details for file and driver groups",
++      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
++      "mapped": "Mapped files",
++      "shareable": "Shareable",
++      "tables": "Page tables",
++      "pte": "System PTE",
++      "locked": "Driver locked",
++      "meta": "Metadata",
++      "stack": "Kernel stacks",
++      "remaining": "Session and other",
++      "standby": "Reusable standby",
++      "appFiles": "Mapped by location",
++      "dlls": "Resident DLLs",
++      "cacheFiles": "Data and cache files",
++      "drivers": "Driver images",
++      "poolTags": "Large pool tags",
++      "mapNote": "File groups overlap. Windows can reclaim clean file pages under pressure. Shared files and pool tags do not identify a sole owner. Snapshot values are separate from live usage.",
++      "registry": "Clé de registre",
++      "processType": "Processus",
++      "title": "Mémoire Wing",
++      "used": "Utilisée et modifiée",
++      "private": "Mémoire privée",
++      "outside": "Hors mémoire privée",
++      "nonpaged": "Pool non paginé",
++      "paged": "Pool paginé résident",
++      "system": "Cache, code et pilotes",
++      "modified": "Pages modifiées",
++      "other": "Partagée ou non classée",
++      "handles": "Handles",
++      "alerts": "À vérifier",
++      "processes": "processus",
++      "retained": "Références probablement terminées",
++      "permission": "Droits administrateur requis",
++      "watch": "Suivi",
++      "checking": "Vérification",
++      "paused": "Nettoyage suspendu",
++      "reclaimed": "Arrêt confirmé",
++      "blocked": "Arrêt non confirmé",
++      "gone": "Disparu de la liste",
++      "settled": "Sous le seuil",
++      "tags": "Principales balises non paginées",
++      "top": "Principaux détenteurs de handles",
++      "history": "Évolution et nettoyage",
++      "stale": "En attente des mesures de Wing.",
++      "note": "Le reste peut inclure les pages partagées et les tables de pages. La compression est comptée une fois. La mémoire en veille est disponible."
++    },
+     "sub": "{used} / {total} {unit} ({percent} %)",
+     "usage": "Utilisation de la mémoire",
+     "legendInUse": "En cours d’utilisation {value}",
+diff --git a/locales/he-IL/performance.json b/locales/he-IL/performance.json
+index 1db1c41..8372b8d 100644
+--- a/locales/he-IL/performance.json
++++ b/locales/he-IL/performance.json
+@@ -283,6 +283,54 @@
+     }
+   },
+   "memory": {
++    "wing": {
++      "snapshot": "RAMMap snapshot",
++      "detailsHint": "See Details for file and driver groups",
++      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
++      "mapped": "Mapped files",
++      "shareable": "Shareable",
++      "tables": "Page tables",
++      "pte": "System PTE",
++      "locked": "Driver locked",
++      "meta": "Metadata",
++      "stack": "Kernel stacks",
++      "remaining": "Session and other",
++      "standby": "Reusable standby",
++      "appFiles": "Mapped by location",
++      "dlls": "Resident DLLs",
++      "cacheFiles": "Data and cache files",
++      "drivers": "Driver images",
++      "poolTags": "Large pool tags",
++      "mapNote": "File groups overlap. Windows can reclaim clean file pages under pressure. Shared files and pool tags do not identify a sole owner. Snapshot values are separate from live usage.",
++      "registry": "מפתח רישום",
++      "processType": "תהליך",
++      "title": "זיכרון Wing",
++      "used": "בשימוש ובשינוי",
++      "private": "זיכרון פרטי",
++      "outside": "מחוץ לזיכרון הפרטי",
++      "nonpaged": "מאגר ללא דפדוף",
++      "paged": "מאגר מדופדף בזיכרון",
++      "system": "מטמון, קוד ומנהלי התקנים",
++      "modified": "דפים ששונו",
++      "other": "משותף או לא מסווג",
++      "handles": "מזהים פתוחים",
++      "alerts": "לבדיקה",
++      "processes": "תהליכים",
++      "retained": "הפניות לתהליכים שאולי נסגרו",
++      "permission": "נדרשת הרשאת מנהל",
++      "watch": "במעקב",
++      "checking": "בבדיקה",
++      "paused": "הניקוי מושהה",
++      "reclaimed": "סיום אושר",
++      "blocked": "סיום לא אושר",
++      "gone": "כבר לא מופיע",
++      "settled": "מתחת לסף",
++      "tags": "תגי מאגר מובילים",
++      "top": "בעלי רוב המזהים",
++      "history": "שינויים וניקוי",
++      "stale": "ממתין לנתונים עדכניים של Wing.",
++      "note": "היתרה עשויה לכלול דפים משותפים וטבלאות דפים. הדחיסה נספרת פעם אחת. זיכרון בהמתנה זמין."
++    },
+     "sub": "{used} / {total} {unit} ({percent}%)",
+     "usage": "שימוש בזיכרון",
+     "legendInUse": "בשימוש {value}",
+diff --git a/locales/it-IT/performance.json b/locales/it-IT/performance.json
+index c091b67..184f395 100644
+--- a/locales/it-IT/performance.json
++++ b/locales/it-IT/performance.json
+@@ -283,6 +283,54 @@
+     }
+   },
+   "memory": {
++    "wing": {
++      "snapshot": "RAMMap snapshot",
++      "detailsHint": "See Details for file and driver groups",
++      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
++      "mapped": "Mapped files",
++      "shareable": "Shareable",
++      "tables": "Page tables",
++      "pte": "System PTE",
++      "locked": "Driver locked",
++      "meta": "Metadata",
++      "stack": "Kernel stacks",
++      "remaining": "Session and other",
++      "standby": "Reusable standby",
++      "appFiles": "Mapped by location",
++      "dlls": "Resident DLLs",
++      "cacheFiles": "Data and cache files",
++      "drivers": "Driver images",
++      "poolTags": "Large pool tags",
++      "mapNote": "File groups overlap. Windows can reclaim clean file pages under pressure. Shared files and pool tags do not identify a sole owner. Snapshot values are separate from live usage.",
++      "registry": "Chiave di registro",
++      "processType": "Processo",
++      "title": "Memoria Wing",
++      "used": "In uso e modificata",
++      "private": "Memoria privata",
++      "outside": "Oltre la privata",
++      "nonpaged": "Pool non paginato",
++      "paged": "Pool paginato residente",
++      "system": "Cache, codice e driver",
++      "modified": "Pagine modificate",
++      "other": "Condivisa o non classificata",
++      "handles": "Handle totali",
++      "alerts": "Da verificare",
++      "processes": "processi",
++      "retained": "Riferimenti forse terminati",
++      "permission": "Servono diritti di amministratore",
++      "watch": "Monitoraggio",
++      "checking": "Verifica",
++      "paused": "Pulizia sospesa",
++      "reclaimed": "Uscita confermata",
++      "blocked": "Uscita non confermata",
++      "gone": "Non più rilevato",
++      "settled": "Sotto soglia",
++      "tags": "Tag non paginati principali",
++      "top": "Processi con più handle",
++      "history": "Modifiche e pulizia",
++      "stale": "In attesa dei dati di Wing.",
++      "note": "Il resto può includere pagine condivise e tabelle delle pagine. La compressione è contata una volta. La memoria in standby è disponibile."
++    },
+     "sub": "{used} / {total} {unit} ({percent}%)",
+     "usage": "Utilizzo memoria",
+     "legendInUse": "In uso {value}",
+diff --git a/locales/ja-JP/performance.json b/locales/ja-JP/performance.json
+index 9b159a8..803ffde 100644
+--- a/locales/ja-JP/performance.json
++++ b/locales/ja-JP/performance.json
+@@ -275,6 +275,54 @@
+     }
+   },
+   "memory": {
++    "wing": {
++      "snapshot": "RAMMap snapshot",
++      "detailsHint": "See Details for file and driver groups",
++      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
++      "mapped": "Mapped files",
++      "shareable": "Shareable",
++      "tables": "Page tables",
++      "pte": "System PTE",
++      "locked": "Driver locked",
++      "meta": "Metadata",
++      "stack": "Kernel stacks",
++      "remaining": "Session and other",
++      "standby": "Reusable standby",
++      "appFiles": "Mapped by location",
++      "dlls": "Resident DLLs",
++      "cacheFiles": "Data and cache files",
++      "drivers": "Driver images",
++      "poolTags": "Large pool tags",
++      "mapNote": "File groups overlap. Windows can reclaim clean file pages under pressure. Shared files and pool tags do not identify a sole owner. Snapshot values are separate from live usage.",
++      "registry": "レジストリキー",
++      "processType": "プロセス",
++      "title": "Wing メモリ分析",
++      "used": "使用中と変更済み",
++      "private": "プライベート領域",
++      "outside": "それ以外",
++      "nonpaged": "非ページプール",
++      "paged": "常駐ページプール",
++      "system": "システムキャッシュ・コード・ドライバー",
++      "modified": "変更済み",
++      "other": "共有・未分類",
++      "handles": "全ハンドル",
++      "alerts": "要確認",
++      "processes": "プロセス",
++      "retained": "終了した可能性のある参照",
++      "permission": "管理者権限が必要",
++      "watch": "監視中",
++      "checking": "終了条件を確認中",
++      "paused": "自動処理を一時停止",
++      "reclaimed": "終了を確認",
++      "blocked": "終了未確認",
++      "gone": "リストから消失",
++      "settled": "しきい値未満",
++      "tags": "非ページプールの上位タグ",
++      "top": "ハンドル数の多いプロセス",
++      "history": "最近の変化と処理結果",
++      "stale": "Wing の最新の測定を待っています。",
++      "note": "残りには共有ページやページテーブルが含まれます。圧縮メモリは重複計上せず、スタンバイは利用可能に含めます。"
++    },
+     "sub": "{used} / {total} {unit}（{percent}%）",
+     "usage": "メモリ使用量",
+     "legendInUse": "使用中 {value}",
+diff --git a/locales/ko-KR/performance.json b/locales/ko-KR/performance.json
+index e4f1c9c..fe2aa34 100644
+--- a/locales/ko-KR/performance.json
++++ b/locales/ko-KR/performance.json
+@@ -267,6 +267,54 @@
+     }
+   },
+   "memory": {
++    "wing": {
++      "snapshot": "RAMMap 별도 측정",
++      "detailsHint": "세부 정보에서 파일과 드라이버별 보기",
++      "importHint": "측정 파일을 열려면 aw ram detail \"파일.rmp\"를 실행하세요.",
++      "mapped": "매핑 파일",
++      "shareable": "공유 가능",
++      "tables": "페이지 테이블",
++      "pte": "시스템 주소 매핑",
++      "locked": "드라이버 고정",
++      "meta": "파일 시스템 자료",
++      "stack": "커널 스택",
++      "remaining": "세션·기타",
++      "standby": "즉시 재사용 가능한 대기 메모리",
++      "appFiles": "경로별 매핑 파일",
++      "dlls": "RAM에 있는 DLL",
++      "cacheFiles": "데이터·캐시 파일",
++      "drivers": "드라이버 이미지",
++      "poolTags": "대규모 풀 태그",
++      "mapNote": "파일 분류는 서로 겹칩니다. 저장된 파일의 깨끗한 페이지를 Windows가 필요할 때 회수할 수 있습니다. 공유 파일과 풀 태그로 단일 소유자를 확정할 수 없습니다. 별도 측정값은 실시간 합계에 더하지 마세요.",
++      "registry": "레지스트리 키",
++      "processType": "프로세스",
++      "title": "Wing 메모리 분석",
++      "used": "사용 중과 수정됨",
++      "private": "프로세스 전용",
++      "outside": "전용 합계 밖",
++      "nonpaged": "비페이징 풀",
++      "paged": "RAM에 있는 페이징 풀",
++      "system": "시스템 캐시·코드·드라이버",
++      "modified": "수정된 페이지",
++      "other": "공유·미분류",
++      "handles": "전체 핸들",
++      "alerts": "확인 대상",
++      "processes": "프로세스",
++      "retained": "종료 추정 참조",
++      "permission": "관리자 권한 필요",
++      "watch": "추적 중",
++      "checking": "정리 조건 검사 중",
++      "paused": "자동 정리 일시 중지",
++      "reclaimed": "정리 확인",
++      "blocked": "정리 미확인",
++      "gone": "목록에서 사라짐",
++      "settled": "기준 아래로 감소",
++      "tags": "비페이징 풀 상위 태그",
++      "top": "핸들 상위 프로세스",
++      "history": "최근 변화와 정리 결과",
++      "stale": "Wing의 최신 측정값을 기다리는 중입니다.",
++      "note": "전용 합계 밖에는 공유 페이지와 페이지 테이블 등이 포함됩니다. 압축 메모리는 다시 더하지 않으며 대기 메모리는 사용 가능에 포함합니다."
++    },
+     "sub": "{used} / {total} {unit} ({percent}%)",
+     "usage": "메모리 사용량",
+     "legendInUse": "사용 중 {value}",
+diff --git a/locales/pt-BR/performance.json b/locales/pt-BR/performance.json
+index fc0bb45..8ca6872 100644
+--- a/locales/pt-BR/performance.json
++++ b/locales/pt-BR/performance.json
+@@ -283,6 +283,54 @@
+     }
+   },
+   "memory": {
++    "wing": {
++      "snapshot": "RAMMap snapshot",
++      "detailsHint": "See Details for file and driver groups",
++      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
++      "mapped": "Mapped files",
++      "shareable": "Shareable",
++      "tables": "Page tables",
++      "pte": "System PTE",
++      "locked": "Driver locked",
++      "meta": "Metadata",
++      "stack": "Kernel stacks",
++      "remaining": "Session and other",
++      "standby": "Reusable standby",
++      "appFiles": "Mapped by location",
++      "dlls": "Resident DLLs",
++      "cacheFiles": "Data and cache files",
++      "drivers": "Driver images",
++      "poolTags": "Large pool tags",
++      "mapNote": "File groups overlap. Windows can reclaim clean file pages under pressure. Shared files and pool tags do not identify a sole owner. Snapshot values are separate from live usage.",
++      "registry": "Chave do Registro",
++      "processType": "Processo",
++      "title": "Memória do Wing",
++      "used": "Em uso e modificada",
++      "private": "Memória privada",
++      "outside": "Fora da privada",
++      "nonpaged": "Pool não paginado",
++      "paged": "Pool paginado residente",
++      "system": "Cache, código e drivers",
++      "modified": "Páginas modificadas",
++      "other": "Compartilhada ou não classificada",
++      "handles": "Identificadores",
++      "alerts": "Para verificar",
++      "processes": "processos",
++      "retained": "Referências possivelmente encerradas",
++      "permission": "Requer administrador",
++      "watch": "Monitorando",
++      "checking": "Verificando",
++      "paused": "Limpeza pausada",
++      "reclaimed": "Saída confirmada",
++      "blocked": "Saída não confirmada",
++      "gone": "Não observado",
++      "settled": "Abaixo do limite",
++      "tags": "Tags não paginadas",
++      "top": "Mais identificadores",
++      "history": "Alterações e limpeza",
++      "stale": "Aguardando dados recentes do Wing.",
++      "note": "O restante pode incluir páginas compartilhadas e tabelas de páginas. A compactação é contada uma vez. A memória em espera está disponível."
++    },
+     "sub": "{used} / {total} {unit} ({percent}%)",
+     "usage": "Uso de memória",
+     "legendInUse": "Em uso {value}",
+diff --git a/locales/ru-RU/performance.json b/locales/ru-RU/performance.json
+index 012b32d..81246da 100644
+--- a/locales/ru-RU/performance.json
++++ b/locales/ru-RU/performance.json
+@@ -287,6 +287,54 @@
+     }
+   },
+   "memory": {
++    "wing": {
++      "snapshot": "RAMMap snapshot",
++      "detailsHint": "See Details for file and driver groups",
++      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
++      "mapped": "Mapped files",
++      "shareable": "Shareable",
++      "tables": "Page tables",
++      "pte": "System PTE",
++      "locked": "Driver locked",
++      "meta": "Metadata",
++      "stack": "Kernel stacks",
++      "remaining": "Session and other",
++      "standby": "Reusable standby",
++      "appFiles": "Mapped by location",
++      "dlls": "Resident DLLs",
++      "cacheFiles": "Data and cache files",
++      "drivers": "Driver images",
++      "poolTags": "Large pool tags",
++      "mapNote": "File groups overlap. Windows can reclaim clean file pages under pressure. Shared files and pool tags do not identify a sole owner. Snapshot values are separate from live usage.",
++      "registry": "Ключ реестра",
++      "processType": "Процесс",
++      "title": "Память Wing",
++      "used": "Занято и изменено",
++      "private": "Частная память",
++      "outside": "Вне частной памяти",
++      "nonpaged": "Невыгружаемый пул",
++      "paged": "Резидентный выгружаемый пул",
++      "system": "Кэш, код и драйверы",
++      "modified": "Изменённые страницы",
++      "other": "Общая и прочая",
++      "handles": "Дескрипторы",
++      "alerts": "Проверить",
++      "processes": "проц.",
++      "retained": "Возможные ссылки на завершённые процессы",
++      "permission": "Нужны права администратора",
++      "watch": "Наблюдение",
++      "checking": "Проверка",
++      "paused": "Очистка приостановлена",
++      "reclaimed": "Выход подтверждён",
++      "blocked": "Выход не подтверждён",
++      "gone": "Больше не виден",
++      "settled": "Ниже порога",
++      "tags": "Метки невыгружаемого пула",
++      "top": "Больше всего дескрипторов",
++      "history": "Изменения и очистка",
++      "stale": "Ожидание свежих данных Wing.",
++      "note": "Остаток может включать общие страницы и таблицы страниц. Сжатие учтено один раз. Память в ожидании доступна."
++    },
+     "sub": "{used} / {total} {unit} ({percent} %)",
+     "usage": "Использование памяти",
+     "legendInUse": "Используется {value}",
+diff --git a/locales/tr-TR/performance.json b/locales/tr-TR/performance.json
+index 12b4707..7d1a619 100644
+--- a/locales/tr-TR/performance.json
++++ b/locales/tr-TR/performance.json
+@@ -279,6 +279,54 @@
+     }
+   },
+   "memory": {
++    "wing": {
++      "snapshot": "RAMMap snapshot",
++      "detailsHint": "See Details for file and driver groups",
++      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
++      "mapped": "Mapped files",
++      "shareable": "Shareable",
++      "tables": "Page tables",
++      "pte": "System PTE",
++      "locked": "Driver locked",
++      "meta": "Metadata",
++      "stack": "Kernel stacks",
++      "remaining": "Session and other",
++      "standby": "Reusable standby",
++      "appFiles": "Mapped by location",
++      "dlls": "Resident DLLs",
++      "cacheFiles": "Data and cache files",
++      "drivers": "Driver images",
++      "poolTags": "Large pool tags",
++      "mapNote": "File groups overlap. Windows can reclaim clean file pages under pressure. Shared files and pool tags do not identify a sole owner. Snapshot values are separate from live usage.",
++      "registry": "Kayıt defteri anahtarı",
++      "processType": "İşlem",
++      "title": "Wing belleği",
++      "used": "Kullanılan ve değiştirilen",
++      "private": "Özel bellek",
++      "outside": "Özel bellek dışı",
++      "nonpaged": "Disk belleği olmayan havuz",
++      "paged": "Yerleşik disk belleği havuzu",
++      "system": "Önbellek, kod ve sürücüler",
++      "modified": "Değişen sayfalar",
++      "other": "Paylaşılan veya belirsiz",
++      "handles": "Toplam tanıtıcı",
++      "alerts": "İncelenecek",
++      "processes": "işlem",
++      "retained": "Sonlanmış olabilecek başvurular",
++      "permission": "Yönetici izni gerekiyor",
++      "watch": "İzleniyor",
++      "checking": "Denetleniyor",
++      "paused": "Temizlik duraklatıldı",
++      "reclaimed": "Çıkış doğrulandı",
++      "blocked": "Çıkış doğrulanamadı",
++      "gone": "Artık görünmüyor",
++      "settled": "Eşiğin altında",
++      "tags": "Öne çıkan havuz etiketleri",
++      "top": "En çok tanıtıcısı olanlar",
++      "history": "Değişimler ve temizlik",
++      "stale": "Wing ölçümleri bekleniyor.",
++      "note": "Kalan bölüm paylaşılan sayfalar ve sayfa tabloları içerebilir. Sıkıştırma bir kez sayılır. Beklemedeki bellek kullanılabilir."
++    },
+     "sub": "{used} / {total} {unit} (%{percent})",
+     "usage": "Bellek kullanımı",
+     "legendInUse": "Kullanımda {value}",
+diff --git a/locales/uk-UA/performance.json b/locales/uk-UA/performance.json
+index 1f39413..62e1794 100644
+--- a/locales/uk-UA/performance.json
++++ b/locales/uk-UA/performance.json
+@@ -287,6 +287,54 @@
+     }
+   },
+   "memory": {
++    "wing": {
++      "snapshot": "RAMMap snapshot",
++      "detailsHint": "See Details for file and driver groups",
++      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
++      "mapped": "Mapped files",
++      "shareable": "Shareable",
++      "tables": "Page tables",
++      "pte": "System PTE",
++      "locked": "Driver locked",
++      "meta": "Metadata",
++      "stack": "Kernel stacks",
++      "remaining": "Session and other",
++      "standby": "Reusable standby",
++      "appFiles": "Mapped by location",
++      "dlls": "Resident DLLs",
++      "cacheFiles": "Data and cache files",
++      "drivers": "Driver images",
++      "poolTags": "Large pool tags",
++      "mapNote": "File groups overlap. Windows can reclaim clean file pages under pressure. Shared files and pool tags do not identify a sole owner. Snapshot values are separate from live usage.",
++      "registry": "Ключ реєстру",
++      "processType": "Процес",
++      "title": "Пам’ять Wing",
++      "used": "Зайнято та змінено",
++      "private": "Приватна пам’ять",
++      "outside": "Поза приватною",
++      "nonpaged": "Невивантажуваний пул",
++      "paged": "Резидентний вивантажуваний пул",
++      "system": "Кеш, код і драйвери",
++      "modified": "Змінені сторінки",
++      "other": "Спільна та інша",
++      "handles": "Дескриптори",
++      "alerts": "Перевірити",
++      "processes": "проц.",
++      "retained": "Можливі посилання на завершені процеси",
++      "permission": "Потрібні права адміністратора",
++      "watch": "Спостереження",
++      "checking": "Перевірка",
++      "paused": "Очищення призупинено",
++      "reclaimed": "Вихід підтверджено",
++      "blocked": "Вихід не підтверджено",
++      "gone": "Більше не видно",
++      "settled": "Нижче порогу",
++      "tags": "Мітки невивантажуваного пулу",
++      "top": "Найбільше дескрипторів",
++      "history": "Зміни та очищення",
++      "stale": "Очікування нових даних Wing.",
++      "note": "Залишок може містити спільні сторінки й таблиці сторінок. Стискання враховано один раз. Пам’ять в очікуванні доступна."
++    },
+     "sub": "{used} / {total} {unit} ({percent}%)",
+     "usage": "Використання пам’яті",
+     "legendInUse": "Використовується {value}",
+diff --git a/locales/zh-CN/performance.json b/locales/zh-CN/performance.json
+index 87b5bc0..da96b06 100644
+--- a/locales/zh-CN/performance.json
++++ b/locales/zh-CN/performance.json
+@@ -267,6 +267,54 @@
+     }
+   },
+   "memory": {
++    "wing": {
++      "snapshot": "RAMMap snapshot",
++      "detailsHint": "See Details for file and driver groups",
++      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
++      "mapped": "Mapped files",
++      "shareable": "Shareable",
++      "tables": "Page tables",
++      "pte": "System PTE",
++      "locked": "Driver locked",
++      "meta": "Metadata",
++      "stack": "Kernel stacks",
++      "remaining": "Session and other",
++      "standby": "Reusable standby",
++      "appFiles": "Mapped by location",
++      "dlls": "Resident DLLs",
++      "cacheFiles": "Data and cache files",
++      "drivers": "Driver images",
++      "poolTags": "Large pool tags",
++      "mapNote": "File groups overlap. Windows can reclaim clean file pages under pressure. Shared files and pool tags do not identify a sole owner. Snapshot values are separate from live usage.",
++      "registry": "注册表项",
++      "processType": "进程",
++      "title": "Wing 内存分析",
++      "used": "使用中和已修改",
++      "private": "进程专用",
++      "outside": "专用以外",
++      "nonpaged": "非分页池",
++      "paged": "常驻分页池",
++      "system": "系统缓存、代码和驱动",
++      "modified": "已修改页",
++      "other": "共享与未分类",
++      "handles": "句柄总数",
++      "alerts": "需检查",
++      "processes": "个进程",
++      "retained": "疑似已退出的引用",
++      "permission": "需要管理员权限",
++      "watch": "监控中",
++      "checking": "检查清理条件",
++      "paused": "已暂停清理",
++      "reclaimed": "已确认退出",
++      "blocked": "未确认退出",
++      "gone": "已不在列表",
++      "settled": "低于阈值",
++      "tags": "非分页池主要标记",
++      "top": "句柄数最多的进程",
++      "history": "近期变化和清理记录",
++      "stale": "正在等待 Wing 的最新采样。",
++      "note": "其余可能包含共享页和页表。压缩内存只计一次，待机内存属于可用内存。"
++    },
+     "sub": "{used} / {total} {unit}（{percent}%）",
+     "usage": "内存使用量",
+     "legendInUse": "使用中 {value}",
+diff --git a/locales/zh-TW/performance.json b/locales/zh-TW/performance.json
+index 6448890..741949d 100644
+--- a/locales/zh-TW/performance.json
++++ b/locales/zh-TW/performance.json
+@@ -267,6 +267,54 @@
+     }
+   },
+   "memory": {
++    "wing": {
++      "snapshot": "RAMMap snapshot",
++      "detailsHint": "See Details for file and driver groups",
++      "importHint": "Import a RAMMap snapshot with aw ram detail \"file.rmp\".",
++      "mapped": "Mapped files",
++      "shareable": "Shareable",
++      "tables": "Page tables",
++      "pte": "System PTE",
++      "locked": "Driver locked",
++      "meta": "Metadata",
++      "stack": "Kernel stacks",
++      "remaining": "Session and other",
++      "standby": "Reusable standby",
++      "appFiles": "Mapped by location",
++      "dlls": "Resident DLLs",
++      "cacheFiles": "Data and cache files",
++      "drivers": "Driver images",
++      "poolTags": "Large pool tags",
++      "mapNote": "File groups overlap. Windows can reclaim clean file pages under pressure. Shared files and pool tags do not identify a sole owner. Snapshot values are separate from live usage.",
++      "registry": "登錄機碼",
++      "processType": "處理程序",
++      "title": "Wing 記憶體分析",
++      "used": "使用中與已修改",
++      "private": "處理程序專用",
++      "outside": "專用以外",
++      "nonpaged": "非分頁集區",
++      "paged": "常駐分頁集區",
++      "system": "系統快取、程式碼與驅動程式",
++      "modified": "已修改頁面",
++      "other": "共用與未分類",
++      "handles": "控制代碼總數",
++      "alerts": "需檢查",
++      "processes": "個處理程序",
++      "retained": "推估已結束的參照",
++      "permission": "需系統管理員權限",
++      "watch": "監控中",
++      "checking": "檢查清理條件",
++      "paused": "已暫停清理",
++      "reclaimed": "已確認結束",
++      "blocked": "未確認結束",
++      "gone": "已不在清單",
++      "settled": "低於閾值",
++      "tags": "非分頁集區主要標記",
++      "top": "控制代碼最多的處理程序",
++      "history": "近期變化與清理紀錄",
++      "stale": "正在等候 Wing 的最新取樣。",
++      "note": "其餘可能包含共用頁面與頁表。壓縮記憶體只計一次，待命記憶體屬於可用記憶體。"
++    },
+     "sub": "{used} / {total} {unit}（{percent}%）",
+     "usage": "記憶體使用量",
+     "legendInUse": "使用中 {value}",
+diff --git a/src-gpui/src/frontend/pages/performance/memory.rs b/src-gpui/src/frontend/pages/performance/memory.rs
+index e86be2d..60448b1 100644
+--- a/src-gpui/src/frontend/pages/performance/memory.rs
++++ b/src-gpui/src/frontend/pages/performance/memory.rs
+@@ -4,6 +4,8 @@ use super::super::super::*;
+ use super::{MAIN_MIN, gb, gb_symbol, missing};
+ use charts::{ChartHeight, Line, Look, MetricFormat, Scale};
+ 
++mod wing;
++
+ /// Memory parts that do not overlap; standby and the rest are unknown without the page lists.
+ fn memory_composition(
+     sys: &argus_core::SystemStats,
+@@ -76,7 +78,11 @@ impl Desktop {
+             Some(self.hardware_tabs("memoryPage", page, cx)),
+         );
+         if page == DevicePage::Details {
+-            return vec![head, self.memory_details(memory, window, cx)];
++            return vec![
++                head,
++                self.wing_memory(true, cx),
++                self.memory_details(memory, window, cx),
++            ];
+         }
+         let (used, modified, standby, free) = memory_composition(sys);
+         let compression = sys
+@@ -385,6 +391,7 @@ impl Desktop {
+             ),
+             bar.into_any_element(),
+             legend.into_any_element(),
++            self.wing_memory(false, cx),
+             self.perf_stats(stats, rows, false, window),
+         ]
+     }
+diff --git a/src-gpui/src/frontend/pages/performance/memory/wing.rs b/src-gpui/src/frontend/pages/performance/memory/wing.rs
+new file mode 100644
+index 0000000..8a88119
+--- /dev/null
++++ b/src-gpui/src/frontend/pages/performance/memory/wing.rs
+@@ -0,0 +1,437 @@
++//! Read-only view of Wing's user-session sample. No kernel query or disk I/O
++//! runs on the UI thread. The file is never used as a command channel.
++use super::*;
++use serde_json::Value;
++use std::io::Read;
++use std::sync::{Arc, Mutex};
++use std::time::{Instant, SystemTime, UNIX_EPOCH};
++
++struct Cache {
++    fetched: Option<Instant>,
++    busy: bool,
++    sample: Option<Arc<Value>>,
++}
++static CACHE: Mutex<Cache> = Mutex::new(Cache {
++    fetched: None,
++    busy: false,
++    sample: None,
++});
++static DETAIL_CACHE: Mutex<Cache> = Mutex::new(Cache {
++    fetched: None,
++    busy: false,
++    sample: None,
++});
++fn now() -> u64 {
++    SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .unwrap_or_default()
++        .as_secs()
++}
++fn valid(v: &Value, at: u64) -> Option<u64> {
++    let age = at.checked_sub(v["time"].as_u64()?)?;
++    let m = &v["ram"];
++    let n = |k: &str| m[k].as_u64();
++    if age > 36
++        || v["schema"] != 1
++        || n("private")?.checked_add(n("outside")?)? != n("used")?
++        || n("used")?.checked_add(n("available")?)? != n("total")?
++    {
++        return None;
++    }
++    Some(age)
++}
++fn read_sample(file: &str) -> Option<Arc<Value>> {
++    let path = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
++        .join("Achmage")
++        .join("Wing")
++        .join(file);
++    let mut bytes = Vec::new();
++    std::fs::File::open(path)
++        .ok()?
++        .take(131073)
++        .read_to_end(&mut bytes)
++        .ok()?;
++    if bytes.len() > 131072 {
++        return None;
++    }
++    let v: Value = serde_json::from_slice(&bytes).ok()?;
++    valid(&v, now())?;
++    Some(Arc::new(v))
++}
++fn sample(cx: &mut Context<Desktop>, snapshot: bool) -> Option<Arc<Value>> {
++    let (state, file, period) = if snapshot {
++        (&DETAIL_CACHE, "ram-detail.json", 15)
++    } else {
++        (&CACHE, "ram-guard.json", 3)
++    };
++    let mut cache = state.lock().ok()?;
++    if !cache.busy
++        && cache
++            .fetched
++            .is_none_or(|t| t.elapsed().as_secs() >= period)
++    {
++        cache.busy = true;
++        let task = cx
++            .background_executor()
++            .spawn(async move { read_sample(file) });
++        cx.spawn(async move |this, cx| {
++            let next = task.await;
++            if let Ok(mut c) = state.lock() {
++                c.fetched = Some(Instant::now());
++                c.busy = false;
++                c.sample = next;
++            }
++            let _ = this.update(cx, |_, cx| cx.notify());
++        })
++        .detach();
++    }
++    cache.sample.clone()
++}
++fn msg(key: &str) -> String {
++    label(&format!("performance.memory.wing.{key}"))
++}
++fn size(v: &Value) -> String {
++    v.as_u64()
++        .map(|n| theme::memory(n as f64))
++        .unwrap_or_else(missing)
++}
++fn number(v: &Value) -> String {
++    v.as_u64()
++        .map(|n| theme::count(n as f64))
++        .unwrap_or_else(missing)
++}
++fn entries(v: &Value) -> impl Iterator<Item = &Value> {
++    v.as_array().into_iter().flatten()
++}
++fn owner(v: &Value) -> String {
++    let name = v["identity"]
++        .as_str()
++        .or_else(|| v["name"].as_str())
++        .unwrap_or("—");
++    let name: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
++    format!("{} · PID {}", name, v["pid"].as_u64().unwrap_or(0))
++}
++fn line(v: &Value, history: bool) -> String {
++    let mut fields = vec![owner(v)];
++    if v["handles"].is_u64() {
++        fields.push(number(&v["handles"]));
++    }
++    if let Some(class) = v["dominant"]["type"].as_str()
++        && v["dominant"]["count"].is_u64()
++        && class.len() <= 48
++        && class.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
++    {
++        let kind = match class {
++            "Key" => msg("registry"),
++            "Process" => msg("processType"),
++            _ => class.to_owned(),
++        };
++        fields.push(format!("{kind} × {}", number(&v["dominant"]["count"])));
++    }
++    if v["delta"].as_u64().is_some_and(|d| d > 0) {
++        fields.push(format!(
++            "+{} / {} s",
++            number(&v["delta"]),
++            number(&v["seconds"])
++        ));
++    }
++    if v["inactive_min"].is_u64() {
++        fields.push(format!(
++            "{} ≥ {}",
++            msg("retained"),
++            number(&v["inactive_min"])
++        ));
++    }
++    if v["parent"]["pid"].is_u64() {
++        fields.push(format!("← {}", owner(&v["parent"])));
++    }
++    let key = match (v["action"].as_str(), v["reason"].as_str()) {
++        (_, Some("gone")) => "gone",
++        (_, Some("settled")) => "settled",
++        (Some("permission"), _) => "permission",
++        (Some("paused"), _) => "paused",
++        (Some("blocked"), _) => "blocked",
++        (Some("reclaimed"), _) => "reclaimed",
++        (Some("idle-check" | "explorer-check" | "service"), _) => "checking",
++        _ => "watch",
++    };
++    fields.push(msg(key));
++    if history && let Some(age) = v["time"].as_u64().and_then(|t| now().checked_sub(t)) {
++        fields.push(format!("−{} s", age));
++    }
++    fields.join("  ·  ")
++}
++fn verified_map(v: &Value, at: u64) -> Option<u64> {
++    let stamp = v["time"].as_u64()?;
++    let uses = v["uses"].as_array()?;
++    if v["schema"] != 1 || stamp == 0 || stamp > at || uses.len() != 16 {
++        return None;
++    }
++    let used = uses
++        .iter()
++        .try_fold(0u64, |sum, x| sum.checked_add(x.as_u64()?))?;
++    let total = used
++        .checked_add(v["free"].as_u64()?)?
++        .checked_add(v["standby"].as_u64()?)?;
++    (total > 0 && v["used"].as_u64()? == used && v["total"].as_u64()? == total).then_some(stamp)
++}
++fn map_name(s: &str) -> String {
++    s.rsplit(['/', '\\'])
++        .next()
++        .unwrap_or_default()
++        .chars()
++        .filter(|c| !c.is_control() && !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
++        .take(42)
++        .collect()
++}
++impl Desktop {
++    fn wing_snapshot(&self, detail: bool, cx: &mut Context<Self>) -> AnyElement {
++        let p = self.nav.palette;
++        let mut box_ = div().flex().flex_col().gap(px(5.));
++        let Some((v, stamp)) =
++            sample(cx, true).and_then(|v| Some((v.clone(), verified_map(&v, now())?)))
++        else {
++            if detail {
++                box_ = box_.text_color(p.muted).child(msg("importHint"));
++            }
++            return box_.into_any_element();
++        };
++        let date = crate::frontend::pages::date_time(stamp as f64 * 1000.);
++        let used = &v["uses"];
++        let mut title = div()
++            .flex()
++            .flex_wrap()
++            .gap(px(10.))
++            .mt(px(5.))
++            .child(
++                div()
++                    .font_weight(theme::LABEL_WEIGHT)
++                    .child(msg("snapshot")),
++            )
++            .child(div().text_color(p.muted).child(date));
++        if !detail {
++            title = title.child(div().text_color(p.muted).child(msg("detailsHint")));
++        }
++        box_ = box_.child(title);
++        let mut row = div().flex().flex_wrap().gap(px(12.));
++        for (index, key) in [
++            (1, "mapped"),
++            (2, "shareable"),
++            (3, "tables"),
++            (6, "pte"),
++            (10, "locked"),
++            (8, "meta"),
++            (11, "stack"),
++            (4, "paged"),
++            (5, "nonpaged"),
++            (0, "private"),
++        ] {
++            if !detail && !matches!(index, 1 | 2 | 3 | 6 | 10) {
++                continue;
++            }
++            row = row.child(
++                div()
++                    .flex()
++                    .items_baseline()
++                    .gap(px(5.))
++                    .child(div().text_color(p.muted).child(msg(key)))
++                    .child(
++                        div()
++                            .font_weight(theme::LABEL_WEIGHT)
++                            .child(size(&used[index])),
++                    ),
++            );
++        }
++        box_ = box_.child(row);
++        if detail {
++            let other: u64 = [7usize, 9, 12, 13, 14, 15]
++                .iter()
++                .map(|i| used[*i].as_u64().unwrap_or(0))
++                .sum();
++            box_ = box_.child(format!(
++                "{} {}   ·   {} {}",
++                msg("remaining"),
++                size(&Value::from(other)),
++                msg("standby"),
++                size(&v["standby"])
++            ));
++            for (group, label) in [
++                ("groups", "appFiles"),
++                ("dlls", "dlls"),
++                ("cache", "cacheFiles"),
++                ("drivers", "drivers"),
++                ("pool_tags", "poolTags"),
++                ("page_tables", "tables"),
++            ] {
++                let mut parts = div()
++                    .flex()
++                    .flex_wrap()
++                    .gap(px(10.))
++                    .child(div().text_color(p.muted).child(msg(label)));
++                let mut found = false;
++                for i in entries(&v[group]).take(4) {
++                    if let Some(name) = i["name"].as_str().filter(|_| i["bytes"].is_u64()) {
++                        parts = parts.child(format!("{}  {}", map_name(name), size(&i["bytes"])));
++                        found = true;
++                    }
++                }
++                if found {
++                    box_ = box_.child(parts);
++                }
++            }
++            box_ = box_.child(div().text_color(p.muted).child(msg("mapNote")));
++        }
++        box_.into_any_element()
++    }
++    pub(super) fn wing_memory(&self, detail: bool, cx: &mut Context<Self>) -> AnyElement {
++        let p = self.nav.palette;
++        let frame = div().flex_shrink_0().mt(px(12.));
++        let mut body = div()
++            .flex()
++            .flex_col()
++            .gap(px(6.))
++            .text_size(theme::font(13.));
++        let snapshot = self.wing_snapshot(detail, cx);
++        let Some((v, age)) = sample(cx, false).and_then(|s| Some((s.clone(), valid(&s, now())?)))
++        else {
++            return frame
++                .child(self.card(
++                    msg("title"),
++                    None,
++                    None,
++                    false,
++                    body.text_color(p.muted).child(msg("stale")).child(snapshot),
++                ))
++                .into_any_element();
++        };
++        let m = &v["ram"];
++        let group = |keys: &[(&str, &str)]| {
++            let mut row = div().flex().flex_wrap().gap(px(14.));
++            for &(k, name) in keys {
++                row = row.child(
++                    div()
++                        .flex()
++                        .items_baseline()
++                        .gap(px(5.))
++                        .child(div().text_color(p.muted).child(msg(name)))
++                        .child(div().font_weight(theme::LABEL_WEIGHT).child(size(&m[k]))),
++                );
++            }
++            row
++        };
++        body = body.child(group(&[
++            ("used", "used"),
++            ("private", "private"),
++            ("outside", "outside"),
++        ]));
++        if m["detailed"] == true {
++            body = body.child(group(&[
++                ("nonpaged", "nonpaged"),
++                ("paged_resident", "paged"),
++                ("system", "system"),
++                ("modified", "modified"),
++                ("other", "other"),
++            ]));
++        } else {
++            body = body.child(group(&[("other", "other")]));
++        }
++        let active = v["count"].as_u64().unwrap_or(0);
++        let mut summary = format!(
++            "{} {}   ·   {} {}",
++            msg("handles"),
++            number(&v["all_handles"]),
++            msg("alerts"),
++            number(&v["count"])
++        );
++        if v["paused"] == true {
++            summary.push_str(&format!("   ·   {}", msg("paused")));
++        }
++        body = body
++            .child(snapshot)
++            .child(div().font_weight(theme::LABEL_WEIGHT).child(summary));
++        for row in entries(&v["alerts"]).take(if detail { 16 } else { 2 }) {
++            body = body.child(
++                div()
++                    .text_color(if row["action"] == "permission" {
++                        p.danger
++                    } else {
++                        p.ink
++                    })
++                    .child(line(row, false)),
++            );
++        }
++        if detail {
++            body = body.child(div().text_color(p.muted).child(msg("note")));
++            let tags = &v["tags"];
++            if tags["time"]
++                .as_u64()
++                .and_then(|t| now().checked_sub(t))
++                .is_some_and(|s| s < 90)
++            {
++                let top = entries(&tags["top"])
++                    .take(5)
++                    .map(|row| {
++                        format!(
++                            "{} {}",
++                            row["tag"].as_str().unwrap_or("—"),
++                            size(&row["bytes"])
++                        )
++                    })
++                    .collect::<Vec<_>>();
++                if !top.is_empty() {
++                    body = body.child(format!("{}   ·   {}", msg("tags"), top.join("   ·   ")));
++                }
++            }
++            body = body.child(div().font_weight(theme::LABEL_WEIGHT).child(msg("top")));
++            let mut row = div().flex().flex_wrap().gap(px(12.));
++            for item in entries(&v["top"]).take(6) {
++                row = row.child(format!("{}  {}", owner(item), number(&item["handles"])));
++            }
++            body = body.child(row);
++            if entries(&v["events"]).next().is_some() {
++                body = body.child(div().font_weight(theme::LABEL_WEIGHT).child(msg("history")));
++                for event in entries(&v["events"]).take(24) {
++                    body = body.child(line(event, true));
++                }
++            }
++        }
++        frame
++            .child(self.card(
++                msg("title"),
++                None,
++                Some(format!(
++                    "{} s  ·  {} {}",
++                    age,
++                    number(&m["processes"]),
++                    msg("processes")
++                )),
++                active > 0,
++                body,
++            ))
++            .into_any_element()
++    }
++}
++#[cfg(test)]
++mod tests {
++    use super::{map_name, valid, verified_map};
++    use serde_json::json;
++    #[test]
++    fn detail_is_an_independent_snapshot() {
++        let mut v = json!({"schema":1,"time":100,"uses":vec![4096u64;16],"used":65536,"free":4096,"standby":8192,"total":77824});
++        assert_eq!(verified_map(&v, 999), Some(100));
++        assert_eq!(verified_map(&v, 99), None);
++        v["uses"][2] = json!(u64::MAX);
++        assert_eq!(verified_map(&v, 999), None);
++        assert_eq!(map_name("sub\\dir/app.dll"), "app.dll");
++    }
++    #[test]
++    fn rejects_stale_future_or_inconsistent_snapshots() {
++        let mut v = json!({"schema":1,"time":100,"ram":{"private":10,"outside":20,"used":30,"available":40,"total":70}});
++        assert_eq!(valid(&v, 104), Some(4));
++        for t in [99, 137] {
++            assert!(valid(&v, t).is_none());
++        }
++        v["ram"]["outside"] = json!(50);
++        assert!(valid(&v, 112).is_none());
++    }
++}
