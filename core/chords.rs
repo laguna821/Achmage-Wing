@@ -32,20 +32,16 @@ fn chord(key: u32, win: bool, shift: bool, ctrl: bool, alt: bool) -> Option<u32>
         _ => None,
     }
 }
-/// Windows repeats a held key at least once a second. A longer gap means the release never arrived.
-const REPEAT_MS: u32 = 1200;
+/// Windows repeats a held key at least once a second, or every two seconds with Filter Keys.
+/// A longer gap means the release never arrived.
+const REPEAT_MS: u32 = 2500;
 pub struct Chords {
-    /// Last press of Win, Shift, Ctrl and Alt seen by this hook.
-    modifiers: [Option<u32>; 4],
     /// Last press of E, S, R and Esc that belongs to a shortcut.
     taken: [Option<u32>; 4],
 }
 impl Chords {
     pub const fn new() -> Self {
-        Self {
-            modifiers: [None; 4],
-            taken: [None; 4],
-        }
+        Self { taken: [None; 4] }
     }
     /// Hand a shortcut that could not start back to Windows.
     pub fn give_back(&mut self, vk: u32) {
@@ -56,47 +52,29 @@ impl Chords {
     fn key(vk: u32) -> Option<usize> {
         [0x45, 0x53, 0x52, 0x1b].iter().position(|k| *k == vk)
     }
-    /// `enabled` has one bit per shortcut. `held` is what Windows says about a key right now.
+    /// `enabled` has one bit per shortcut. `held` is what Windows says about a key right now. Only
+    /// that counts for Win, Shift, Ctrl and Alt: another program may have kept or replaced the press.
     pub fn feed(&mut self, k: Event, enabled: u32, held: impl Fn(u32) -> bool) -> Verdict {
         if matches!(k.extra, OWN_KEY | SMOOTH_KEY) {
-            return Verdict::Pass;
-        }
-        let up = k.flags & UP != 0;
-        let modifier = match k.vk {
-            0x5b | 0x5c => Some(0),
-            0x10 | 0xa0 | 0xa1 => Some(1),
-            0x11 | 0xa2 | 0xa3 => Some(2),
-            0x12 | 0xa4 | 0xa5 => Some(3),
-            _ => None,
-        };
-        if let Some(m) = modifier {
-            self.modifiers[m] = (!up).then_some(k.time);
             return Verdict::Pass;
         }
         let Some(i) = Self::key(k.vk) else {
             return Verdict::Pass;
         };
-        if up {
+        if k.flags & UP != 0 {
+            // Windows saw a press that did not come by here, as in a window of an administrator.
             return match self.taken[i].take() {
-                Some(_) => Verdict::Swallow,
-                None => Verdict::Pass,
+                Some(_) if !held(k.vk) => Verdict::Swallow,
+                _ => Verdict::Pass,
             };
         }
-        let recent = |t: Option<u32>| t.is_some_and(|t| k.time.wrapping_sub(t) < REPEAT_MS);
-        if recent(self.taken[i]) {
+        if self.taken[i].is_some_and(|t| k.time.wrapping_sub(t) < REPEAT_MS) {
             self.taken[i] = Some(k.time);
             return Verdict::Swallow;
         }
         self.taken[i] = None;
-        // Another program can hide a modifier from Windows. Trust our own view only while it is fresh.
-        let down = |m: usize, a: u32, b: u32| held(a) || held(b) || recent(self.modifiers[m]);
-        match chord(
-            k.vk,
-            down(0, 0x5b, 0x5c),
-            down(1, 0x10, 0x10),
-            down(2, 0x11, 0x11),
-            down(3, 0x12, 0x12),
-        ) {
+        let win = held(0x5b) || held(0x5c);
+        match chord(k.vk, win, held(0x10), held(0x11), held(0x12)) {
             Some(c) if enabled & (1 << c) != 0 => {
                 self.taken[i] = Some(k.time);
                 Verdict::Run(c)
@@ -111,7 +89,6 @@ mod tests {
     use super::*;
     const E: u32 = 0x45;
     const S: u32 = 0x53;
-    const ESC: u32 = 0x1b;
     const WIN: u32 = 0x5b;
     const LSHIFT: u32 = 0xa0;
     const LCTRL: u32 = 0xa2;
@@ -211,32 +188,43 @@ mod tests {
         assert_eq!(b.press(E), Verdict::Pass, "a typed letter must not disappear");
     }
     #[test]
-    fn a_modifier_hidden_by_another_hook_still_counts() {
+    fn a_key_that_another_program_keeps_is_not_held() {
         let mut b = Board::new();
         b.hidden = true;
+        b.press(WIN);
+        assert_eq!(b.press(E), Verdict::Pass, "Win is switched off, or the taskbar answers it in a game");
+    }
+    #[test]
+    fn a_remapped_modifier_counts_as_what_it_became() {
+        let mut b = Board::new();
+        // PowerToys keeps Ctrl and sends Win instead.
+        b.hidden = true;
+        b.press(LCTRL);
+        b.hidden = false;
+        b.flags = 0x10;
+        b.press(WIN);
+        b.flags = 0;
+        assert_eq!(b.press(E), Verdict::Run(0));
+    }
+    #[test]
+    fn a_slow_repeat_is_still_one_press() {
+        let mut b = Board::new();
         b.press(WIN);
         assert_eq!(b.press(E), Verdict::Run(0));
-        b.release(E);
-        b.release(WIN);
-        b.press(LCTRL);
-        b.press(LSHIFT);
-        assert_eq!(b.press(ESC), Verdict::Run(3));
+        for _ in 0..3 {
+            b.now += 2000;
+            assert_eq!(b.press(E), Verdict::Swallow, "Filter Keys repeats every two seconds");
+        }
     }
     #[test]
-    fn a_hidden_modifier_expires_when_its_release_was_missed() {
+    fn a_release_follows_its_press() {
         let mut b = Board::new();
-        b.hidden = true;
         b.press(WIN);
-        b.now += 3000;
-        assert_eq!(b.press(E), Verdict::Pass);
-    }
-    #[test]
-    fn a_released_modifier_is_forgotten() {
-        let mut b = Board::new();
-        b.hidden = true;
-        b.press(WIN);
-        b.release(WIN);
-        assert_eq!(b.press(E), Verdict::Pass);
+        assert_eq!(b.press(E), Verdict::Run(0));
+        // A window of an administrator came in front: it got this release and the next press.
+        b.now += 5000;
+        b.os.push(E);
+        assert_eq!(b.release(E), Verdict::Pass, "or E stays down for every program");
     }
     #[test]
     fn a_disabled_shortcut_stays_with_windows() {
