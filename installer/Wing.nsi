@@ -518,6 +518,8 @@ Function un.Confirm
   nsDialogs::Show
 FunctionEnd
 Function un.ConfirmLeave
+  ; Only the interactive removal page may offer to resume interrupted file type restoration.
+  System::Call 'kernel32::SetEnvironmentVariable(t "WING_INTERACTIVE_REMOVE", t "1")'
   StrCpy $Mode "unregister"
   ${NSD_GetState} $Box $0
   ${If} $0 == ${BST_CHECKED}

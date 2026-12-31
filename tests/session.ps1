@@ -1,10 +1,12 @@
 # Exercise the production coordinator with no access to the desktop or user registry.
 $ErrorActionPreference='Stop'
 $env:WING_SILENT='1'
+$env:WING_INTERACTIVE_REMOVE='1'
 $null=. (Join-Path $PSScriptRoot '../installer/wing.ps1') features
 # The taskbar and the window manager stay for the whole session, and so would the variable, in them
 # and in every app that is opened from them.
 if($env:WING_SILENT -or !$Silent){throw 'WING_SILENT reaches the programs that setup starts'}
+if($env:WING_INTERACTIVE_REMOVE -or $ReviewRemoval){throw 'Uninstall prompt must not reach setup or children'}
 $Silent=$false
 $HomeDir=Join-Path $env:TEMP ('WingSessionTest-'+[guid]::NewGuid().ToString('N'))
 $Root=Join-Path $HomeDir 'fixture'

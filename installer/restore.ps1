@@ -91,14 +91,44 @@ function Get-WingOwnChoices($keep=@{}) {
     }
   }
 }
-# Gives those types back to the app they opened in before. Call this once the registration of Wing
-# is gone: most types have then returned by themselves, and nothing here can block a removal.
+# Recheck ownership and the saved target after every pause. Never extend an earlier list.
+function Get-WingPendingRestore($entries,$keep){
+  $targets=@{}
+  foreach($entry in $entries){$targets[$entry.Extension]=$entry.Id}
+  Get-WingOwnChoices $keep|Where-Object {
+    $_.Id -and $targets[$_.Extension] -eq $_.Id -and !(Test-WingDefault $_)
+  }
+}
+function Show-WingPendingRestore($entries,[bool]$retry){
+  Add-Type -AssemblyName System.Windows.Forms
+  $types=$entries.Extension -join ', '
+  $message=Local-Label "Windows did not restore the previous apps for these file types.|다음 형식의 이전 기본 앱을 복원하지 못했습니다."
+  $message+=[Environment]::NewLine+$types+[Environment]::NewLine+[Environment]::NewLine
+  if($retry){
+    $message+=Local-Label 'Try these types once more? Choose No to finish removing Wing. You can change the apps later in Settings > Apps > Default apps.|남은 형식을 한 번 더 복원할까요? 아니요를 선택하면 제거를 마칩니다. 나중에 설정 > 앱 > 기본 앱에서 변경할 수 있습니다.'
+    return [Windows.Forms.MessageBox]::Show($message,'Achmage Wing','YesNo','Question','Button2') -eq 'Yes'
+  }
+  $message+=Local-Label 'Removal will finish. Choose the apps in Settings > Apps > Default apps.|제거를 마칩니다. 설정 > 앱 > 기본 앱에서 사용할 앱을 선택하세요.'
+  [void][Windows.Forms.MessageBox]::Show($message,'Achmage Wing','OK','Information')
+}
+# After Wing unregisters, most types return by themselves. A failed choice must not prevent removal.
 function Restore-WingChoices($keep=@{}) {
   $todo=@(Get-WingOwnChoices $keep|Where-Object {$_.Id -and !(Test-WingDefault $_)})
   if(!$todo.Count -or $Silent){return}
   Write-WingStep "Returning $($todo.Count) file types to their earlier apps. App chooser windows open for a moment.|파일 형식 $($todo.Count)개를 이전 앱으로 되돌립니다. 앱 선택 창이 잠깐씩 열립니다."
-  try{Set-WingDefaults $todo}
+  try{Set-WingDefaults $todo;return}
   catch{Write-WingStep ((Local-Label 'Windows picks the app for these types from now on|이 형식은 Windows 기본값으로 열립니다')+': '+$_.Exception.Message)}
+  if(!$ReviewRemoval){return}
+  try{
+    if((Get-WingDefaultMethod) -ne 'settings'){return}
+    $left=@(Get-WingPendingRestore $todo $keep)
+    if(!$left.Count -or !(Show-WingPendingRestore $left $true)){return}
+    $left=@(Get-WingPendingRestore $left $keep)
+    if(!$left.Count){return}
+    try{Set-WingDefaults $left}catch{Write-WingStep $_.Exception.Message}
+    $left=@(Get-WingPendingRestore $left $keep)
+    if($left.Count){Show-WingPendingRestore $left $false}
+  }catch{Write-WingStep $_.Exception.Message}
 }
 function Assert-RegistrationFree($cfg){
   if($cfg.associations -ne '1'){return}

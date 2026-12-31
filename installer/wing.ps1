@@ -6,6 +6,8 @@ if($PSVersionTable.PSVersion.Major -eq 5){$env:PSModulePath=Join-Path $PSHOME 'M
 # /S sets this. The taskbar, the window manager and every app opened from them would inherit it.
 $Silent=[bool]$env:WING_SILENT
 $env:WING_SILENT=$null
+$ReviewRemoval=$Action -eq 'unregister' -and !$Silent -and $env:WING_INTERACTIVE_REMOVE -eq '1'
+$env:WING_INTERACTIVE_REMOVE=$null
 $KO=[Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'ko'
 function Local-Label([string]$Text){$v=$Text.Split('|'); if($KO -and $v.Length -gt 1){$v[1]}else{$v[0]}}
 $HomeDir=Join-Path $env:LOCALAPPDATA 'Achmage\Wing'

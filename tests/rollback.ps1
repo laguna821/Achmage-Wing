@@ -230,6 +230,52 @@ $script:Choice['.hwp']='IeumOffice.Other'
 Assert-Wing (@(Get-WingOwnChoices|Where-Object Extension -eq '.hwp').Count -eq 0) 'a later pick of the user stays'
 $script:Choice['.txt']='Other.Editor'
 & {
+  # A real Windows 11 removal stopped at .flac, leaving eight media types without a player.
+  $ReviewRemoval=$true;$Silent=$false;$method='settings'
+  function Get-WingDefaultMethod {$method}
+  function Write-WingStep($text){}
+  function Get-WingOwnChoices($keep){
+    foreach($ext in $state.owned.Keys){[pscustomobject]@{Extension=$ext;Id=$state.owned[$ext]}}
+  }
+  function Test-WingDefault($entry){$state.restored -contains $entry.Extension}
+  function Set-WingDefaults($entries){
+    $state.actions+=('set '+($entries.Extension -join ','))
+    $state.restored+='.png'
+    if($state.actions.Count -eq 1 -or $state.failAgain){throw 'chooser interrupted'}
+    $state.restored+=@($entries.Extension)
+  }
+  function Show-WingPendingRestore($entries,$retry){
+    $state.actions+=("prompt $retry "+($entries.Extension -join ','))
+    if($retry -and $state.changed){
+      $state.owned.Remove('.mp4') # picked by the user while the question was open
+      $state.owned['.mkv']='Different.Target'
+      $state.owned['.avi']='New.Type'
+    }
+    if($retry){return !$state.decline}
+  }
+  function New-ChoiceState {
+    @{actions=@();owned=[ordered]@{'.png'='Photo';'.flac'='Music';'.mp4'='Video';'.mkv'='Video'};restored=@()}
+  }
+  $state=New-ChoiceState;$state.changed=$true
+  Restore-WingChoices
+  Assert-Wing (($state.actions -join '|') -eq 'set .png,.flac,.mp4,.mkv|prompt True .flac,.mp4,.mkv|set .flac') 'retry only remaining original targets still owned after approval'
+  $state=New-ChoiceState;$state.decline=$true
+  Restore-WingChoices
+  Assert-Wing ($state.actions.Count -eq 2 -and $state.actions[1] -like 'prompt True *') 'declining ends restoration without other windows'
+  $state=New-ChoiceState;$state.failAgain=$true
+  Restore-WingChoices
+  Assert-Wing ($state.actions.Count -eq 4 -and $state.actions[3] -eq 'prompt False .flac,.mp4,.mkv') 'only one retry and a final list if Windows still declines'
+  $state=New-ChoiceState;$Silent=$true
+  Restore-WingChoices
+  Assert-Wing (!$state.actions.Count) 'silent removal never opens Settings or a prompt'
+  $state=New-ChoiceState;$Silent=$false;$ReviewRemoval=$false
+  Restore-WingChoices
+  Assert-Wing ($state.actions.Count -eq 1) 'setup rollback has no interactive retry'
+  $state=New-ChoiceState;$ReviewRemoval=$true;$method='chooser'
+  Restore-WingChoices
+  Assert-Wing ($state.actions.Count -eq 1) 'Windows 10 chooser keeps its existing retry policy'
+}
+& {
   $script:asked=@()
   function Get-Process($Id){
     $window=[pscustomobject]@{MainWindowHandle=[IntPtr]$Id;Id=$Id}
