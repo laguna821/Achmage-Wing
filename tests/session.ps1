@@ -1,6 +1,11 @@
 # Exercise the production coordinator with no access to the desktop or user registry.
 $ErrorActionPreference='Stop'
+$env:WING_SILENT='1'
 $null=. (Join-Path $PSScriptRoot '../installer/wing.ps1') features
+# The taskbar and the window manager stay for the whole session, and so would the variable, in them
+# and in every app that is opened from them.
+if($env:WING_SILENT -or !$Silent){throw 'WING_SILENT reaches the programs that setup starts'}
+$Silent=$false
 $HomeDir=Join-Path $env:TEMP ('WingSessionTest-'+[guid]::NewGuid().ToString('N'))
 $Root=Join-Path $HomeDir 'fixture'
 $OriginalFile=Join-Path $HomeDir 'original.json'
@@ -91,8 +96,6 @@ try{
   }
   # The finish step. Get-Service answers only after the approval of this or an earlier setup.
   $Action='finish'
-  $silent=$env:WING_SILENT
-  $env:WING_SILENT=$null
   function Read-Result {[IO.File]::ReadAllText((Join-Path $HomeDir 'session-report.json'))|ConvertFrom-Json}
   function Invoke-Finish {
     $script:steps=@();$script:said=@();$script:opened=0;$script:problem=$null
@@ -115,10 +118,19 @@ try{
   Assert-Session ((Invoke-Finish) -eq 'admin,search||0') 'no choice of the user, no change of default apps'
   $auto=$true;$broken=$true
   Assert-Session ((Invoke-Finish) -eq 'admin,defaults,search||1' -and $script:said -contains 'selection: defaults failed') 'a failure opens the check, with its reason on record'
-  $env:WING_SILENT='1'
+  $Silent=$true
   Assert-Session ((Invoke-Finish) -eq 'admin,defaults,search||0') 'a silent setup opens nothing'
-  $env:WING_SILENT=$null
+  $Silent=$false
   $broken=$false
+  & {
+    function Get-WingTaskManagerState {@{Ready=$false;Conflict=$true}}
+    Assert-Session ((Invoke-Finish) -eq 'admin,defaults,search||0') 'another program in the place of Task Manager does not fail setup'
+    Assert-Session ((Read-Result).machine -eq 'pending') 'and the result shows it'
+    $cfg.argus='0'
+    [void](Invoke-Finish)
+    Assert-Session ((Read-Result).machine -eq 'ready') 'without Argus, Task Manager does not count'
+    $cfg.argus='1'
+  }
   # Nobody could answer the approval during setup, for example over a remote connection. Repair asks again.
   $Action='repair'
   function Enable-WingMaintenance {$script:steps+='admin';if($deny){throw 'user declined'};$script:approved=$true}
@@ -139,9 +151,22 @@ try{
   Assert-Session ((Invoke-Repair) -eq '|1') 'a complete installation asks nothing'
   $other=$true
   Assert-Session ((Invoke-Repair) -eq '|1' -and (Read-Result).machine -eq 'pending') 'another program replaces Task Manager'
-  $other=$false;$approved=$false;$Action='start'
+  $other=$false
+  Assert-Session ((Invoke-Repair) -eq '|1' -and (Read-Result).machine -eq 'ready') 'the other program is gone again'
+  # An upgrade brought a newer Argus, and its approval was declined.
+  function Test-WingTaskManagerOld($state){$old}
+  $old=$true
+  Assert-Session ((Invoke-Repair) -eq 'admin,search|1') 'repair does not ask for the newer Argus'
+  Assert-Session ((Read-Result).machine -eq 'pending') 'the old Argus is still pending after approval'
+  & {
+    function Get-WingTaskManagerState {@{Ready=$true;Route=$true;Service=$false;Conflict=$false}}
+    function Get-Service($Name,$ErrorAction){$true}
+    Assert-Session (!(Test-WingApprovalOpen $cfg)) 'repair cannot replace a separately installed service'
+    Assert-Session ((Get-WingMachineResult $cfg) -eq 'pending') 'an external old service is not up to date'
+  }
+  $old=$false
+  $approved=$false;$Action='start'
   Assert-Session ((Invoke-Repair) -eq '|0') 'signing in must not ask for an approval'
-  $env:WING_SILENT=$silent
   $Action='heal'
   $script:SessionResult=$null
   Invoke-WingHeal

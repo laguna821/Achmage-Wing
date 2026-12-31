@@ -140,6 +140,16 @@ Save-Original
 Write-WingText $lastReport '{"folders":"ready"}'
 Stop-Session $false $false
 Assert-Wing ([IO.File]::Exists($lastReport)) 'an update keeps the report'
+& {
+  $script:order=@()
+  function Sync-WingShellRoutes($enable){$script:order+="shell $enable"}
+  function Restore-WingMaintenance {throw 'Only the last step of setup changes the search'}
+  function Stop-WingGuard {$script:order+='stop'}
+  Write-WingText (Join-Path $HomeDir 'search-owner.json') '{"active":true}'
+  Undo-WingUpgrade
+  Assert-Wing (($script:order -join ',') -eq 'shell False,stop' -and [IO.File]::Exists((Join-Path $HomeDir 'search-owner.json'))) 'an update that goes back leaves the search as it was'
+  [IO.File]::Delete((Join-Path $HomeDir 'search-owner.json'))
+}
 [IO.File]::Delete($lastReport);[IO.File]::Delete($OriginalFile)
 $script:Run.AchmageWing=''
 $script:PathValue='%USERPROFILE%\bin;D:\Local'

@@ -110,10 +110,12 @@ mod maintenance {
         }
         Ok(())
     }
+    // Local, domain and Microsoft accounts are S-1-5-21-…, work and school accounts (Microsoft
+    // Entra ID) are S-1-12-1-….
     fn valid_sid(s: &str) -> bool {
         let fields: Vec<_> = s.split('-').collect();
         fields.len() == 8
-            && s.starts_with("S-1-5-21-")
+            && (s.starts_with("S-1-5-21-") || s.starts_with("S-1-12-1-"))
             && fields[4..]
                 .iter()
                 .all(|x| x.parse::<u32>().is_ok() && x.chars().all(|c| c.is_ascii_digit()))
@@ -592,7 +594,10 @@ mod maintenance {
         #[test]
         fn scoped_owner() {
             assert!(valid_sid("S-1-5-21-123-456-789-1001"));
+            assert!(valid_sid("S-1-12-1-1111111111-1222222222-3333333333-444444444"));
             assert!(!valid_sid("S-1-5-21-1-2-3-4)(A;;GA;;;WD)"));
+            assert!(!valid_sid("S-1-12-1-1-2-3-4)(A;;GA;;;WD)"));
+            assert!(!valid_sid("S-1-5-80-1-2-3-4"));
         }
         fn scratch(name: &str) -> PathBuf {
             let folder = env::temp_dir().join(format!("wing-keeper-{name}-{}", std::process::id()));

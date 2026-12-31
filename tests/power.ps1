@@ -50,7 +50,20 @@ try{
   foreach($x in @(('%TEMP%'+$tail),($expected+' /other'),$expected.Replace('deadbeef','..\other'),$expected.Replace('\x64\','\other\'))){
     if([WingHpTest]::HpImage($x)){throw 'Unexpected service path allowed'}
   }
-  'Power profile, rollback, external edits, batched request and HP path checks OK'
+  # A work or school account (Microsoft Entra ID) has another kind of identifier.
+  $begin=$src.IndexOf('static bool Person(')
+  $end=$src.IndexOf('static void SetDvr(')
+  if($begin -lt 0 -or $end -le $begin){throw 'Account check unavailable'}
+  Add-Type -TypeDefinition ('using System; using System.Security.Principal; public static class WingPersonTest {public '+$src.Substring($begin,$end-$begin)+'}')
+  foreach($row in @('S-1-5-21-1111111111-2222222222-3333333333-1001',$true),@('S-1-12-1-1111111111-1222222222-3333333333-444444444',$true),@('S-1-5-18',$false),@('S-1-5-32-544',$false),@('S-1-1-0',$false)){
+    if([WingPersonTest]::Person([Security.Principal.SecurityIdentifier]::new($row[0])) -ne $row[1]){throw "Account check: $($row[0])"}
+  }
+  $other=[WingPersonTest].GetMethod('OtherAccount',[Reflection.BindingFlags]'NonPublic,Static')
+  $sid='S-1-5-21-1111111111-2222222222-3333333333-1001'
+  foreach($row in @('S-1-12-1-1111111111-1222222222-3333333333-444444444',$true),@($sid,$false),@('broken',$false),@('S-1-5-18',$false)){
+    if($other.Invoke($null,@($row[0],$sid)) -ne $row[1]){throw "External owner check: $($row[0])"}
+  }
+  'Power profile, rollback, external edits, batched request, HP path and account checks OK'
 }finally{
   $env:LOCALAPPDATA=$original
   if($key){$key.Dispose()}

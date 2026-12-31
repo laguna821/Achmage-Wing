@@ -95,7 +95,7 @@ function Get-WingOwnChoices($keep=@{}) {
 # is gone: most types have then returned by themselves, and nothing here can block a removal.
 function Restore-WingChoices($keep=@{}) {
   $todo=@(Get-WingOwnChoices $keep|Where-Object {$_.Id -and !(Test-WingDefault $_)})
-  if(!$todo.Count -or $env:WING_SILENT){return}
+  if(!$todo.Count -or $Silent){return}
   Write-WingStep "Returning $($todo.Count) file types to their earlier apps. App chooser windows open for a moment.|파일 형식 $($todo.Count)개를 이전 앱으로 되돌립니다. 앱 선택 창이 잠깐씩 열립니다."
   try{Set-WingDefaults $todo}
   catch{Write-WingStep ((Local-Label 'Windows picks the app for these types from now on|이 형식은 Windows 기본값으로 열립니다')+': '+$_.Exception.Message)}

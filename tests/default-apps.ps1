@@ -240,12 +240,11 @@ Initialize-WingDefaultAutomation
   function Start-Process([string]$FilePath,$ArgumentList,$WindowStyle){$script:actions.Add("start $ArgumentList")}
   $script:refuse=@{};$script:bound=@{};$script:actions.Clear();$script:steps=@()
   $script:choice=@{'.md'='Old.Md';'.png'='New.Viewer';'.txt'='AchmageWing.note';'.log'='AchmagePDFCraft.Document';'.mp4'='Old.Mp4'}
-  $silent=$env:WING_SILENT
-  try{
-    $env:WING_SILENT='1'
+  & {
+    $Silent=$true
     Connect-WingDefaults $cfg
     Assert-Default (!$script:actions.Count -and $script:steps.Count -eq 1 -and $script:steps[0] -like '*4*') 'a silent setup opens no window and says what is left'
-    $env:WING_SILENT=$null
+    $Silent=$false
     Connect-WingDefaults $cfg
     Assert-Default (($script:actions -join ',') -eq 'init,.md ieum 0,.json ieum 0,.txt note 0,.mp4 media 0') 'later choices of the user stay'
     $script:made=@{'.txt'='AchmageWing.note';'.md'='IeumOffice.md'}
@@ -258,7 +257,7 @@ Initialize-WingDefaultAutomation
     $script:bound=@{};$script:refuse=@{'.md'=9};$script:actions.Clear()
     Connect-WingDefaults $cfg
     Assert-Default ($script:actions[-1] -eq 'start defaults' -and $script:bound['.mp4'] -eq 'media') 'a type that cannot be set never fails setup'
-  }finally{$env:WING_SILENT=$silent}
+  }
 
   Assert-Default ((Test-WingAutoDefaults @{associations='1';defaults='auto'}) -and !(Test-WingAutoDefaults @{associations='1';defaults='ask'}) -and !(Test-WingAutoDefaults @{associations='0';defaults='auto'})) 'the stored answer counts'
   Assert-Default (Test-WingAutoDefaults @{associations='1'}) 'no answer from an earlier version on Windows 10'
