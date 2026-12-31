@@ -169,6 +169,24 @@ Assert-Default (Test-WingPickerName 'Wing Media Player, 신규' 'Wing Media Play
 Assert-Default (!(Test-WingPickerName 'IeumOffice Pro' 'IeumOffice')) 'reject similar app names'
 Assert-Default (!(Test-WingPickerName 'IeumOffice, other' 'IeumOffice')) 'reject arbitrary suffixes'
 Initialize-WingDefaultAutomation
+# After a type that failed, its own chooser closes and the list of types is in front again.
+& {
+  Add-Type -AssemblyName System.Windows.Forms
+  $picker=[Windows.Forms.Form]::new();$handle=$picker.Handle
+  function Start-Sleep {[Windows.Forms.Application]::DoEvents()}
+  function Get-WingForegroundHost($process,$class){if(!$picker.IsDisposed){$handle}}
+  function Get-WingPicker {if(!$picker.IsDisposed){'chooser'}}
+  function Get-WingControl($parent,$id){[pscustomobject]@{Current=[pscustomobject]@{Name=$caption}}}
+  function Get-WingSettingsPage {if($picker.IsDisposed -and $settings){'page'}}
+  function Get-WingExtensionEntry($page){$page}
+  $settings=$true
+  $caption='.mp3 파일의 기본 앱 선택'
+  Assert-Default (!(Reset-WingDefaultPage '.mp4') -and !$picker.IsDisposed) 'a chooser for another type stays open'
+  $caption='.mp4 파일의 기본 앱 선택'
+  Assert-Default ((Reset-WingDefaultPage '.mp4') -and $picker.IsDisposed) 'the chooser of the failed type closes'
+  $settings=$false
+  Assert-Default (!(Reset-WingDefaultPage '.mp4')) 'something else in front ends it'
+}
 & {
   $script:actions=[Collections.Generic.List[string]]::new()
   $script:bound=@{'.md'='ieum';'.log'='notepad'}
@@ -193,18 +211,29 @@ Initialize-WingDefaultAutomation
     $script:actions.Add("choose $ext $title")
   }
   function Confirm-WingSelection($entry){$script:bound[$entry.Extension]=$entry.Expected}
+  function Reset-WingDefaultPage($ext){$script:actions.Add("back $ext");!$script:abort}
   Invoke-WingDefaultAutomation $cfg
   Assert-Default (($script:actions -join ',') -eq 'init,settings,search .json,choose .json ieum,search .png,choose .png ieum,search .txt,choose .txt note,search .mp4,choose .mp4 media') 'one Settings session, only missing types'
   $script:actions.Clear()
   Invoke-WingDefaultAutomation $cfg
   Assert-Default (!$script:actions.Count) 'no window for completed defaults'
   $script:bound.Remove('.png');$script:bound.Remove('.mp4');$script:abort=$true
-  try{Invoke-WingDefaultAutomation $cfg;throw 'expected stop'}catch{if($_.Exception.Message -ne 'test focus loss'){throw}}
-  Assert-Default (($script:actions -join ',') -eq 'init,settings,search .png') 'stop immediately on focus loss'
+  try{Invoke-WingDefaultAutomation $cfg;throw 'expected stop'}catch{if($_.Exception.Message -ne '.png (test focus loss)'){throw}}
+  Assert-Default (($script:actions -join ',') -eq 'init,settings,search .png,back .png') 'stop immediately on focus loss'
   $script:actions.Clear();$script:abort=$false
   Invoke-WingDefaultAutomation $cfg
   Assert-Default ($script:bound['.png'] -eq 'ieum' -and $script:bound['.mp4'] -eq 'media') 'resume only outstanding choices'
   Assert-Default (($script:noted -join ',') -eq '.json,.png,.txt,.mp4,.png,.mp4') 'Wing notes its own choices only'
+  & {
+    # A type that Settings does not list, and one whose app is not in its chooser.
+    $script:bound=@{'.md'='ieum';'.log'='notepad'};$script:actions.Clear();$script:noted=@()
+    function Open-WingSearchedType($ext){$script:actions.Add("search $ext");if($ext -eq '.json'){throw 'No exact match found for .json'}}
+    function Set-WingPickerSelection($ext,$title){if($ext -eq '.txt'){throw 'Cannot uniquely identify note for .txt'};$script:actions.Add("choose $ext $title")}
+    try{Invoke-WingDefaultAutomation $cfg;throw 'expected a report'}
+    catch{if($_.Exception.Message -ne '.json (No exact match found for .json), .txt (Cannot uniquely identify note for .txt)'){throw}}
+    Assert-Default (($script:actions -join ',') -eq 'init,settings,search .json,back .json,search .png,choose .png ieum,search .txt,back .txt,search .mp4,choose .mp4 media') 'one type that fails does not stop the rest on Windows 11 either'
+    Assert-Default (($script:noted -join ',') -eq '.png,.mp4') 'only what was set is noted'
+  }
 
   # The chooser of Windows 10: one window for each type, and one that fails does not stop the rest.
   function Get-WingDefaultMethod {'chooser'}
@@ -246,5 +275,7 @@ Initialize-WingDefaultAutomation
   Assert-Default (!(Test-WingAutoDefaults @{associations='1'})) 'no earlier yes on Windows 11'
   $script:bound=@{'.txt'='notepad'}
   Assert-Default (Test-WingAutoDefaults @{associations='1'}) 'an earlier yes on Windows 11'
+  $script:bound=@{'.md'='ieum';'.json'='ieum'}
+  Assert-Default (!(Test-WingAutoDefaults @{associations='1'})) 'IeumOffice opens its own types without Wing, so that is no yes'
 }
 Write-Output "Passed $script:verified Windows default review checks"

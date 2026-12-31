@@ -55,6 +55,7 @@ Wing 1.4.0과 1.5.0이 Windows 10 PC 한 대에서 제대로 설치되지 않은
 | --- | --- | --- |
 | Windows 10에서 기본 앱이 하나도 바뀌지 않음 | `installer/defaults-win10.ps1:36`이 설정 앱의 형식 목록 전체를 읽습니다. 이 PC에는 1,178개가 있고 80초 뒤 UI Automation이 시간 초과(`0x80131505`)로 끝납니다. 두 번 시험해 9개 중 0개였습니다 | 형식마다 Windows의 앱 선택 창을 띄워 고릅니다. 형식 하나에 약 0.8초입니다. 선택은 Windows가 기록하고 Wing은 기록을 직접 고치지 않습니다 |
 | 연결하는 형식이 9개뿐 | `installer/restore.ps1:2` | 메모장 5개, 사진 9개, 미디어 13개와 이음오피스 형식까지 늘렸습니다. 목록은 `installer/features.json` 한 곳에 있습니다 |
+| Windows 11에서 형식 하나를 연결하지 못하면 나머지도 연결하지 않음 | `installer/defaults-ui.ps1:182`의 반복이 첫 오류에서 끝납니다 | 실패한 형식을 적어 두고 다음 형식으로 넘어갑니다. 설정 창이 맨 앞에 없으면 멈춥니다 |
 | 이음오피스가 있는데 연결하지 않음 | `installer/restore.ps1:3`, `integrations/WingCheck.cs`, `integrations/smooth-pages.rs`, `patches/rustyfiles.patch`가 `Program Files`만 봅니다 | `%LOCALAPPDATA%\Programs`의 사용자용 설치도 찾습니다. 0.14.4보다 오래된 버전에는 그 버전이 스스로 등록한 형식만 맡깁니다 |
 
 ### 끄기, 복구, 제거

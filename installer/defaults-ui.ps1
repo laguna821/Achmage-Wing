@@ -20,6 +20,8 @@ public static class WingSettingsHost {
  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Enumerate e, IntPtr p);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s,int n);
  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h,uint message,IntPtr w,IntPtr l);
+ public static void Close(IntPtr h) {PostMessageW(h,0x10,IntPtr.Zero,IntPtr.Zero);}
  public static string ClassName(IntPtr h) {var c=new StringBuilder(256); GetClassName(h,c,256);return c.ToString();}
  public static IntPtr[] Children(IntPtr h){var a=new List<IntPtr>();EnumChildWindows(h, (k,p)=>{a.Add(k);return true;},IntPtr.Zero);return a.ToArray();}
 }
@@ -186,6 +188,22 @@ function Open-WingDefaultPage {
   throw 'Windows Default apps did not open in the foreground'
 }
 
+# After a type that failed: closes the chooser of that type and waits for the list of types. If
+# anything else is in front, the user has gone on, and nothing here may click any more.
+function Reset-WingDefaultPage([string]$ext){
+  for($i=0;$i -lt 20;$i++){
+    try{
+      $top=Get-WingForegroundHost 'OpenWith' 'Open With'
+      $surface=if($top){Get-WingPicker}
+      if($surface){
+        if(Test-WingPickerCaption (Get-WingControl $surface 'HeaderTextBlock').Current.Name $ext){[WingSettingsHost]::Close($top)}
+      }elseif(Get-WingExtensionEntry (Get-WingSettingsPage)){return $true}
+    }catch [System.Windows.Automation.ElementNotAvailableException]{}
+    Start-Sleep -Milliseconds 100
+  }
+  $false
+}
+
 # Any other window of this class belongs to someone else.
 function Get-WingChooserView {
   $top=[WingChooser]::Window
@@ -267,11 +285,18 @@ function Set-WingDefaults($entries){
       $ext=$entry.Extension
       if(Test-WingDefault $entry){continue}
       if($method -eq 'settings'){
-        # Settings acts on the window in front. Stop on focus loss or any doubt about the target.
-        $title=Get-WingEntryTitle $entry
-        Open-WingSearchedType $ext
-        Set-WingPickerSelection $ext $title
-        Confirm-WingSelection $entry
+        # Settings acts on the window in front, and every step checks its target first. A type that
+        # fails says nothing about the next one. Without Settings in front, this stops.
+        try{
+          $title=Get-WingEntryTitle $entry
+          Open-WingSearchedType $ext
+          Set-WingPickerSelection $ext $title
+          Confirm-WingSelection $entry
+        }catch{
+          $missed+="$ext ($($_.Exception.Message))"
+          if(Reset-WingDefaultPage $ext){continue}
+          break
+        }
       }else{
         # Every type has a window of its own here. One that fails says nothing about the next, and
         # a click elsewhere only closes it, so another try is worth it.
@@ -309,11 +334,12 @@ function Get-WingDefaultPlan($options){
 }
 function Invoke-WingDefaultAutomation($options){Set-WingDefaults @(Get-WingDefaultPlan $options)}
 # Earlier versions kept no answer. On Windows 10 they could not set the types, so nothing shows what
-# the user wanted. On Windows 11 a type that opens in Wing shows that the answer was yes.
+# the user wanted. On Windows 11 a type that opens in Wing shows that the answer was yes. IeumOffice
+# shows nothing: it opens its own types without Wing, too.
 function Test-WingAutoDefaults($options){
   if($options.associations -ne '1'){return $false}
   if($options.defaults){return $options.defaults -eq 'auto'}
-  (Get-WingDefaultMethod) -eq 'chooser' -or @(Get-WingDefaultState $options|Where-Object {$_.Pending.Count -lt $_.Count}).Count -gt 0
+  (Get-WingDefaultMethod) -eq 'chooser' -or @(Get-WingDefaultState $options|Where-Object {$_.Tool -ne 'ieum' -and $_.Pending.Count -lt $_.Count}).Count -gt 0
 }
 # For setup and upgrades: only types whose app is still the one from before Wing. A later choice of
 # the user stays, and a type that cannot be set never fails the installation.
