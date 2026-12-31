@@ -1,11 +1,13 @@
 $ErrorActionPreference='Stop'
 $project=Split-Path -Parent $PSScriptRoot
 $displayKeys=. "$project\installer\wing.ps1" features
+$KO=$false
 $sandbox=Join-Path $project ('out\rollback-'+[guid]::NewGuid().ToString('N'))
 $HomeDir=$sandbox
 $SettingsFile=Join-Path $HomeDir 'wing.ini'
 $OriginalFile=Join-Path $HomeDir 'original.json'
 $TypeReceipt=Join-Path $HomeDir 'default-apps-before.json'
+$ChoiceReceipt=Join-Path $HomeDir 'default-apps-set.json'
 $PathReceipt=Join-Path $HomeDir 'path-owner.json'
 $Root=Join-Path $HomeDir 'payload'
 $Aw=Join-Path $Root 'aw.exe'
@@ -16,11 +18,20 @@ $script:PathValue=$null
 $script:processes=@()
 $script:tests=0
 $script:unregistered=0
+$script:Effective=@{}
+$script:returned=@()
 function Assert-Wing($ok,$label){if(!$ok){throw "FAILED $label"};$script:tests++;Write-Output "ok $label"}
 function Sync-WingVicinae($choices){}
 function Get-RunValue($name){$script:Run[$name]}
 function Set-RunValue($name,$value){$script:Run[$name]=$value}
 function Get-Choice($ext){$script:Choice[$ext]}
+function Get-WingEffectiveId($ext){$script:Effective[$ext]}
+function Get-WingAppName($id){$id}
+function Get-WingOfficeVersion {[version]'0.14.4'}
+function Set-WingDefaults($entries){
+  if(!$script:unregistered){throw 'Types return by themselves once Wing is unregistered. Do that first'}
+  $script:returned+=@($entries)
+}
 function Get-UserPath {$script:PathValue}
 function Set-UserPath($value){$script:PathValue=$value}
 function Get-Inventory {$script:processes}
@@ -139,14 +150,23 @@ Save-Choices
 Assert-Wing (!(Test-WingFileTool @{associations='1'} 'ieum')) 'optional office handler stays off without the app'
 $script:Choice['.txt']='Later.Name'
 $script:Choice['.docx']='Word.Document.12'
+$script:Choice['.pdf']='AchmageWing.ieum'
+$script:Effective['.hwp']='Hwp.Document.130'
 Write-WingText $IeumExe 'fixture'
 Save-Choices
 $both=Get-Content $TypeReceipt -Raw|ConvertFrom-WingJson
-Assert-Wing ($both.Count -eq 41 -and $both['.txt'] -ceq 'Old.Editor' -and $both['.docx'] -ceq 'Word.Document.12') 'add 32 new types without replacing nine earlier defaults'
+Assert-Wing ($both.Count -eq 56 -and $both['.txt'] -ceq 'Old.Editor' -and $both['.docx'] -ceq 'Word.Document.12') 'add 29 new types without replacing 27 earlier defaults'
+Assert-Wing ($both['.hwp'] -ceq 'Hwp.Document.130') 'without a choice of the user, note the app that Windows opens'
+Assert-Wing ($both.Contains('.pdf') -and !$both['.pdf']) 'Wing itself is never the earlier app'
+Assert-Wing ([IO.File]::ReadAllText($TypeReceipt) -notmatch '\{\}') 'a type without an earlier app is saved as null'
+$script:Choice.Remove('.pdf')
 Assert-Wing ((Get-WingOpenCommand 'ieum') -ceq ('"'+$IeumExe+'" "%1"')) 'quote the fixed office executable and file argument'
 Assert-Wing ((Test-WingFileTool @{associations='1'} 'ieum') -and !(Test-WingFileTool @{associations='0'} 'ieum')) 'office follows the association toggle'
 $preferred=@(Get-WingPreferredTypes @{associations='1';note='1';photo='1';media='1'})
-Assert-Wing (($preferred.Tool -join ',') -ceq 'ieum,note,media' -and $preferred[0].Extensions.Count -eq 36 -and $preferred[0].Extensions -contains '.md' -and $preferred[0].Extensions -contains '.markdown' -and $preferred[0].Extensions -notcontains '.txt' -and ($preferred[1].Extensions -join ',') -ceq '.txt,.log' -and $preferred[2].Extensions.Count -eq 3) 'one preferred handler per file type'
+Assert-Wing (($preferred.Tool -join ',') -ceq 'ieum,note,photo,media' -and $preferred[0].Extensions.Count -eq 36 -and $preferred[0].Extensions -contains '.md' -and $preferred[0].Extensions -contains '.markdown' -and $preferred[0].Extensions -notcontains '.txt') 'documents and Markdown prefer IeumOffice'
+Assert-Wing (($preferred[1].Extensions -join ',') -ceq '.txt,.log,.ini,.cfg' -and ($preferred[2].Extensions -join ',') -ceq '.jfif,.tif,.tiff' -and $preferred[3].Extensions.Count -eq 13) 'one preferred handler per file type'
+$alone=@(Get-WingPreferredTypes @{associations='1';note='1';photo='1';media='1';wm='1'}|Where-Object Tool -ne 'ieum')
+Assert-Wing (@($preferred.Extensions).Count -eq @($preferred.Extensions|Sort-Object -Unique).Count -and $alone.Count -eq 3) 'no type has two preferred handlers'
 & {
   # Isolate HKCR and pre-existing implicit choices from the real Windows account.
   $nativeCommand=Get-WingOpenCommand 'ieum'
@@ -169,13 +189,21 @@ Assert-Wing (($preferred.Tool -join ',') -ceq 'ieum,note,media' -and $preferred[
   Assert-Wing (Test-WingOfferHandler 'ieum' '.twd' 'AchmageWing.ieum') 'offer office for a format without a handler'
 }
 $script:Choice['.docx']='AchmageWing.ieum'
-Assert-Wing (@(Get-DefaultsToRestore).Count -eq 1 -and (Get-DefaultsToRestore) -match 'Word.Document.12') 'prompt before removing an active office handler'
-Assert-Wing (@(Get-DefaultsToRestore @{associations='1'}).Count -eq 0) 'keep the office handler while enabled'
+$own=@(Get-WingOwnChoices)
+Assert-Wing ($own.Count -eq 1 -and $own[0].Extension -eq '.docx' -and $own[0].Id -ceq 'Word.Document.12') 'the app before the office handler is known'
+Assert-Wing (@(Get-WingOwnChoices @{associations='1'}).Count -eq 0) 'keep the office handler while enabled'
 $script:Choice['.docx']='Changed.By.User'
 $script:Choice['.txt']='AchmageWing.note'
 $script:Choice['.png']='New.Viewer'
-Assert-Wing (@(Get-DefaultsToRestore).Count -eq 1 -and (Get-DefaultsToRestore) -match 'Old.Editor') 'only affected associations with prior choice'
-Assert-Wing (@(Get-DefaultsToRestore @{associations='1';note='1'}).Count -eq 0) 'unchanged active defaults remain usable'
+$own=@(Get-WingOwnChoices)
+Assert-Wing ($own.Count -eq 1 -and $own[0].Extension -eq '.txt' -and $own[0].Id -ceq 'Old.Editor') 'only types that still open in Wing return'
+Assert-Wing (@(Get-WingOwnChoices @{associations='1';note='1'}).Count -eq 0) 'unchanged active defaults remain usable'
+$script:Choice['.hwp']='IeumOffice.HWPDocument'
+Assert-Wing (@(Get-WingOwnChoices|Where-Object Extension -eq '.hwp').Count -eq 0) 'IeumOffice picked by the user stays'
+Save-WingChoices '.hwp'
+Assert-Wing (@(Get-WingOwnChoices|Where-Object {$_.Extension -eq '.hwp' -and $_.Id -ceq 'Hwp.Document.130'}).Count -eq 1) 'IeumOffice picked by Wing returns'
+$script:Choice['.hwp']='IeumOffice.Other'
+Assert-Wing (@(Get-WingOwnChoices|Where-Object Extension -eq '.hwp').Count -eq 0) 'a later pick of the user stays'
 $script:Choice['.txt']='Other.Editor'
 $script:processes=@([pscustomobject]@{Name='wing-capture'})
 $refused=$false
@@ -194,7 +222,14 @@ Write-WingText (Join-Path $ix 'C.rfidx') 'index'
 Write-WingText (Join-Path $ix 'C.rfpos') 'journal position'
 Write-WingText (Join-Path $ix 'my-notes.txt') 'test'
 Add-WingPath
+$script:Choice['.txt']='AchmageWing.note'
+Save-Choices
+# 1.4.0 and 1.5.0 saved {} for a type without an earlier app.
+Write-WingText $TypeReceipt '{".txt":"Old.Editor",".log":null,".ini":{}}'
+$script:Choice['.log']='AchmageWing.note'
+$script:Choice['.ini']='AchmageWing.note'
 Remove-Integrations
+Assert-Wing ($script:returned.Count -eq 1 -and $script:returned[0].Extension -eq '.txt' -and $script:returned[0].Id -ceq 'Old.Editor') 'only a type with a known earlier app is set again'
 Remove-Integrations
 Assert-Wing (!(Test-Path "$ix\C.rfidx") -and !(Test-Path "$ix\C.rfpos")) 'owned name index and journal cursor removed'
 Assert-Wing (Test-Path "$ix\my-notes.txt") 'non-index files preserved'

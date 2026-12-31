@@ -198,19 +198,58 @@ internal static partial class WingCheck {
         var buf=new StringBuilder((int)length);
         return AssocQueryStringW(0,2,ext,null,buf,ref length)==0?buf.ToString():"";
     }
+    // IeumOffice installs for every user of the PC, or for one.
+    static string Office(){
+        string shared=Path.Combine(ProgramDir,@"IeumOffice\IeumOffice.exe"),own=Path.Combine(Local,@"Programs\IeumOffice\IeumOffice.exe");
+        return !File.Exists(shared)&&File.Exists(own)?own:shared;
+    }
+    // From 0.14.4 on, IeumOffice opens the whole list. An older one opens only what it registered.
+    static ICollection<string> OfficeTypes(string office,ICollection<string> all){
+        var v=FileVersionInfo.GetVersionInfo(office);
+        if(new Version(v.FileMajorPart,v.FileMinorPart,v.FileBuildPart)>=new Version(0,14,4))return all;
+        var own=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var hive in new[]{Registry.LocalMachine,Registry.CurrentUser})
+            using(var k=hive.OpenSubKey(@"SOFTWARE\IeumOffice\Capabilities\FileAssociations",false))
+                if(k!=null)foreach(string name in k.GetValueNames())own.Add(name.TrimStart('.'));
+        own.IntersectWith(all);
+        return own;
+    }
+    // The list that setup connects is compiled in, like the imports. A writable folder has no say.
+    static Dictionary<string,List<string>> Types(){
+        var result=new Dictionary<string,List<string>>();
+        using(var stream=System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("WingFeatures"))
+        using(var reader=new StreamReader(stream,Encoding.UTF8))
+            foreach(var row in Json.Deserialize<List<Dictionary<string,object>>>(reader.ReadToEnd())){
+                string key=(string)row["key"];
+                var source=row;
+                if(row.ContainsKey("ieumOffice")){key="ieum";source=(Dictionary<string,object>)row["ieumOffice"];}
+                if(!source.ContainsKey("extensions"))continue;
+                result[key]=new List<string>();
+                foreach(string ext in (System.Collections.IEnumerable)source["extensions"])result[key].Add(ext);
+            }
+        return result;
+    }
+    static string Chosen(string ext){
+        string path=@"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\."+ext;
+        string latest=Read(Registry.CurrentUser,path+@"\UserChoiceLatest\ProgId","ProgId");
+        return latest!=""?latest:Read(Registry.CurrentUser,path+@"\UserChoice","ProgId");
+    }
     static void Defaults() {
         var expected=new Dictionary<string,string>();
-        string office=Path.Combine(ProgramDir,@"IeumOffice\IeumOffice.exe");
+        string office=Office();
         bool officeFound=File.Exists(office);
-        Line("파일 연결 설정    "+Yes(On("associations"))+" · 이음오피스 지정 경로에 설치됨 "+Yes(officeFound));
+        Line("파일 연결 설정    "+Yes(On("associations"))+" · 이음오피스 설치됨 "+Yes(officeFound));
         if(!On("associations"))return;
-        if(On("media"))foreach(string ext in "mp4 mp3 wav".Split(' '))expected[ext]="Wing Media Player";
-        if(On("photo"))foreach(string ext in "jpg jpeg png bmp".Split(' '))expected[ext]="Wing PhotoView";
-        if(officeFound)foreach(string ext in "docx odt xlsx xlsm xls csv tsv ods pptx pdf md markdown txt json html htm xmind hwp hwpx epub drawio dio vsdx whiteboard voicenote excalidraw png jpg jpeg webp gif bmp mm twd doc dot ppt".Split(' ')) expected[ext]="Wing IeumOffice";
-        if(On("note"))foreach(string ext in "txt log".Split(' '))expected[ext]="Wing Notepad";
-        var pending=new List<string>();var unknown=new List<string>();var missing=new List<string>();
+        var types=Types();
+        // One app for each type, in the order that setup uses.
+        if(officeFound)foreach(string ext in OfficeTypes(office,types["ieum"]))if(ext!="txt"||!On("note"))expected[ext]="Wing IeumOffice";
+        var apps=new[]{new[]{"note","Wing Notepad"},new[]{"photo","Wing PhotoView"},new[]{"media","Wing Media Player"}};
+        foreach(var app in apps)if(On(app[0]))foreach(string ext in types[app[0]])if(!expected.ContainsKey(ext))expected[ext]=app[1];
+        var pending=new List<string>();var unknown=new List<string>();var missing=new List<string>();var others=new List<string>();
         int match=0;
         foreach(var pair in expected) {
+            string id=Chosen(pair.Key);
+            if(id.StartsWith("Achmage",StringComparison.OrdinalIgnoreCase)&&!id.StartsWith("AchmageWing.",StringComparison.OrdinalIgnoreCase)){others.Add("."+pair.Key);continue;}
             string file=pair.Value=="Wing IeumOffice"?office:Path.Combine(Root,@"launchers\"+pair.Value+".exe");
             string selected=Resolve("."+pair.Key);
             if(!File.Exists(file))missing.Add("."+pair.Key);
@@ -218,11 +257,12 @@ internal static partial class WingCheck {
             else if(Eq(selected,file)&&File.Exists(file))match++;
             else pending.Add("."+pair.Key);
         }
-        Line("Windows에서 연결 대상 확인    "+match+"/"+expected.Count);
+        Line("Windows에서 연결 대상 확인    "+match+"/"+(expected.Count-others.Count));
+        if(others.Count>0)Line("사용자가 고른 다른 Achmage 앱 유지    "+String.Join(" ",others));
         if(pending.Count>0)Line("다른 대상 또는 실행 파일 누락    "+String.Join(" ",pending));
         if(unknown.Count>0)Line("결정할 수 없음    "+String.Join(" ",unknown));
         if(missing.Count>0)Line("대상 파일 없음    "+String.Join(" ",missing));
-        if(!officeFound)Line("이음오피스가 없어 MD·PDF 등은 1.5 연결 대상에서 빠집니다.");
+        if(!officeFound)Line("이음오피스가 없어 PDF·오피스 문서 등은 연결 대상에서 빠집니다.");
     }
     static void Routes() {
         string cmd="\""+Root+"\\launchers\\Wing Files.exe\" \"%1\\.\"";

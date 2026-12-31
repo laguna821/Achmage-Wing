@@ -911,27 +911,28 @@ index 0000000..fbdd11a
 +}
 diff --git a/crates/rf-win/src/wing_open.rs b/crates/rf-win/src/wing_open.rs
 new file mode 100644
-index 0000000..a356ea0
+index 0000000..301b60d
 --- /dev/null
 +++ b/crates/rf-win/src/wing_open.rs
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,332 @@
 +//! Only the installed Wing instance opts in. Explicit Open With, other
 +//! RustyFiles profiles and unrelated extensions retain Windows dispatch.
-+use std::path::Path;
++use std::path::{Path, PathBuf};
 +
-+fn target(ext: &str, config: &str) -> Option<&'static str> {
-+    let (flag, name) = match ext.to_ascii_lowercase().as_str() {
-+        "txt" | "log" => ("note", "Wing Notepad.exe"),
-+        "jpg" | "jpeg" | "png" | "bmp" => ("photo", "Wing PhotoView.exe"),
-+        "mp4" | "mp3" | "wav" => ("media", "Wing Media Player.exe"),
-+        _ => return None,
-+    };
-+    let enabled = |key: &str| {
-+        config
-+            .lines()
-+            .any(|s| s.split_once('=') == Some((key, "1")))
-+    };
-+    (enabled("associations") && enabled(flag) && enabled("files")).then_some(name)
++fn enabled(config: &str, key: &str) -> bool {
++    config
++        .lines()
++        .any(|s| s.split_once('=') == Some((key, "1")))
++}
++
++/// An entry of features.json, where every part of Wing reads its file types.
++#[derive(serde::Deserialize)]
++#[serde(rename_all = "camelCase")]
++struct Feature {
++    key: String,
++    #[serde(default)]
++    extensions: Vec<String>,
++    ieum_office: Option<OfficeTypes>,
 +}
 +
 +#[derive(serde::Deserialize)]
@@ -942,12 +943,6 @@ index 0000000..a356ea0
 +}
 +
 +impl OfficeTypes {
-+    fn read(contents: &str) -> Option<Self> {
-+        let mut catalog: Vec<serde_json::Value> = serde_json::from_str(contents).ok()?;
-+        let feature = catalog.iter_mut().find(|f| f["key"] == "associations")?;
-+        serde_json::from_value(feature["ieumOffice"].take()).ok()
-+    }
-+
 +    fn handles(&self, path: &Path) -> bool {
 +        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
 +            return false;
@@ -966,13 +961,72 @@ index 0000000..a356ea0
 +    }
 +}
 +
-+fn office_installation() -> Option<std::path::PathBuf> {
-+    // Only a fixed application location, never a command string from a document
-+    // or an executable found by searching the folder that contains the file.
-+    let exe = std::path::PathBuf::from(std::env::var_os("ProgramFiles")?)
-+        .join("IeumOffice")
-+        .join("IeumOffice.exe");
-+    exe.is_file().then_some(exe)
++struct Catalog(Vec<Feature>);
++
++impl Catalog {
++    fn read(contents: &str) -> Option<Self> {
++        serde_json::from_str(contents).ok().map(Self)
++    }
++
++    fn app(&self, ext: &str, config: &str) -> Option<&'static str> {
++        [
++            ("note", "Wing Notepad.exe"),
++            ("photo", "Wing PhotoView.exe"),
++            ("media", "Wing Media Player.exe"),
++        ]
++        .into_iter()
++        .find(|(key, _)| {
++            enabled(config, key)
++                && self
++                    .0
++                    .iter()
++                    .any(|f| f.key == *key && f.extensions.iter().any(|e| e == ext))
++        })
++        .map(|(_, name)| name)
++    }
++
++    fn office(&self) -> Option<&OfficeTypes> {
++        self.0.iter().find_map(|f| f.ieum_office.as_ref())
++    }
++}
++
++fn office_installation() -> Option<PathBuf> {
++    // Installed for every user, then for this user only. Always a fixed location, never a
++    // command string from a document or an executable found next to the file.
++    [
++        ("ProgramFiles", r"IeumOffice\IeumOffice.exe"),
++        ("LOCALAPPDATA", r"Programs\IeumOffice\IeumOffice.exe"),
++    ]
++    .into_iter()
++    .filter_map(|(base, file)| Some(PathBuf::from(std::env::var_os(base)?).join(file)))
++    .find(|exe| exe.is_file())
++}
++
++/// IeumOffice opens every type in features.json from this version on.
++fn whole_list(version: &str) -> bool {
++    let mut parts = version.split('.').map(|n| n.parse::<u32>().unwrap_or(0));
++    let mut part = || parts.next().unwrap_or(0);
++    (part(), part(), part()) >= (0, 14, 4)
++}
++
++/// An older IeumOffice opens only the types that it registered itself.
++fn office_takes(exe: &Path, ext: &str) -> bool {
++    use windows::Win32::System::Registry::{
++        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
++    };
++    if crate::pe::info(exe)
++        .and_then(|i| i.version)
++        .is_some_and(|v| whole_list(&v))
++    {
++        return true;
++    }
++    let key = windows::core::HSTRING::from(r"Software\IeumOffice\Capabilities\FileAssociations");
++    let value = windows::core::HSTRING::from(format!(".{ext}"));
++    [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER]
++        .into_iter()
++        .any(|hive| {
++            unsafe { RegGetValueW(hive, &key, &value, RRF_RT_REG_SZ, None, None, None) }.is_ok()
++        })
 +}
 +
 +/// The name that Wing uses for the open place. One that Wing cannot ask for is still an
@@ -992,32 +1046,31 @@ index 0000000..a356ea0
 +    path: &Path,
 +    config: &str,
 +    office: Option<&Path>,
-+    types: Option<&OfficeTypes>,
++    takes: impl Fn(&Path, &str) -> bool,
++    catalog: &Catalog,
 +    root: &Path,
-+) -> Option<std::path::PathBuf> {
-+    if !["associations=1", "files=1"]
-+        .iter()
-+        .all(|k| config.lines().any(|l| l == *k))
-+    {
++) -> Option<PathBuf> {
++    if !enabled(config, "associations") || !enabled(config, "files") {
 +        return None;
 +    }
++    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
++    let app = catalog
++        .app(&ext, config)
++        .map(|name| root.join("launchers").join(name));
 +    // TXT is also supported by IeumOffice. Prefer WinRust Notepad when enabled.
-+    if let Some(ext) = path.extension().and_then(|e| e.to_str())
-+        && ext.eq_ignore_ascii_case("txt")
-+        && let Some(app) = target(ext, config)
-+    {
-+        return Some(root.join("launchers").join(app));
++    if ext == "txt" && app.is_some() {
++        return app;
 +    }
 +    if let Some(exe) = office
-+        && types.is_some_and(|t| t.handles(path))
++        && catalog.office().is_some_and(|t| t.handles(path))
++        && takes(exe, &ext)
 +    {
 +        return Some(exe.to_path_buf());
 +    }
-+    let name = target(path.extension()?.to_str()?, config)?;
-+    Some(root.join("launchers").join(name))
++    app
 +}
 +
-+fn launcher(path: &Path) -> Option<std::path::PathBuf> {
++fn launcher(path: &Path) -> Option<PathBuf> {
 +    if std::env::var_os("RUSTYFILES_INSTANCE")?.as_os_str() != "AchmageWing" || !path.is_absolute()
 +    {
 +        return None;
@@ -1029,14 +1082,21 @@ index 0000000..a356ea0
 +        return None;
 +    }
 +    let root = dir.parent()?;
-+    let home = std::path::PathBuf::from(std::env::var_os("WING_DATA")?);
++    let home = PathBuf::from(std::env::var_os("WING_DATA")?);
 +    let settings = std::fs::read_to_string(home.join("wing.ini")).ok()?;
-+    static TYPES: std::sync::OnceLock<Option<OfficeTypes>> = std::sync::OnceLock::new();
-+    let types = TYPES.get_or_init(|| {
-+        OfficeTypes::read(&std::fs::read_to_string(root.join("features.json")).ok()?)
-+    });
++    static CATALOG: std::sync::OnceLock<Option<Catalog>> = std::sync::OnceLock::new();
++    let catalog = CATALOG
++        .get_or_init(|| Catalog::read(&std::fs::read_to_string(root.join("features.json")).ok()?))
++        .as_ref()?;
 +    let office = office_installation();
-+    let exe = choose(path, &settings, office.as_deref(), types.as_ref(), root)?;
++    let exe = choose(
++        path,
++        &settings,
++        office.as_deref(),
++        office_takes,
++        catalog,
++        root,
++    )?;
 +    (exe.is_file() && path.is_file()).then_some(exe)
 +}
 +
@@ -1050,26 +1110,39 @@ index 0000000..a356ea0
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
++    const ACTIVE: &str = "associations=1\r\nfiles=1\r\nnote=1\r\nphoto=1\r\nmedia=1\r\n";
++    fn catalog() -> Catalog {
++        Catalog::read(
++            r#"[{"key":"bar","label":"Bar","needs":""},
++            {"key":"note","extensions":["txt","log","md"]},
++            {"key":"photo","extensions":["jpg","jfif","png","webp"]},
++            {"key":"media","extensions":["mp4","flac"]},
++            {"key":"associations","ieumOffice":{
++                "extensions":["txt","md","markdown","png","docx","json"],
++                "doubleExtensions":["drawio.svg","excalidraw.svg"]}}]"#,
++        )
++        .unwrap()
++    }
++
 +    #[test]
 +    fn wing_open_ieum_precedes_fallback_and_respects_opt_out() {
-+        let types = OfficeTypes::read(r#"[{"key":"associations","ieumOffice":{"extensions":["txt","md","markdown","png","docx","json"],"doubleExtensions":["drawio.svg","excalidraw.svg"]}}]"#).unwrap();
++        let types = catalog();
 +        let root = Path::new(r"C:\Wing");
 +        let office = Path::new(r"C:\Program Files\IeumOffice\IeumOffice.exe");
-+        let active = "associations=1\r\nfiles=1\r\nnote=1\r\nphoto=1\r\nmedia=1\r\n";
 +        let select = |file: &str, cfg: &str, exe: Option<&Path>| {
-+            choose(Path::new(file), cfg, exe, Some(&types), root)
++            choose(Path::new(file), cfg, exe, |_, _| true, &types, root)
 +        };
 +        for file in ["한글 공백.TXT", "a.txt", "readme.Md.TxT", "a.log"] {
 +            assert_eq!(
-+                select(file, active, Some(office)),
++                select(file, ACTIVE, Some(office)),
 +                Some(root.join(r"launchers\Wing Notepad.exe"))
 +            );
 +            for flag in ["files=1", "associations=1"] {
-+                assert_eq!(select(file, &active.replace(flag, ""), Some(office)), None);
++                assert_eq!(select(file, &ACTIVE.replace(flag, ""), Some(office)), None);
 +            }
 +        }
 +        assert_eq!(
-+            select("a.txt", &active.replace("note=1", "note=0"), Some(office)).as_deref(),
++            select("a.txt", &ACTIVE.replace("note=1", "note=0"), Some(office)).as_deref(),
 +            Some(office)
 +        );
 +        for file in [
@@ -1081,9 +1154,9 @@ index 0000000..a356ea0
 +            "a.Drawio.Svg",
 +            "a.excalidraw.svg",
 +        ] {
-+            assert_eq!(select(file, active, Some(office)).as_deref(), Some(office));
++            assert_eq!(select(file, ACTIVE, Some(office)).as_deref(), Some(office));
 +            for flag in ["files=1", "associations=1"] {
-+                assert_eq!(select(file, &active.replace(flag, ""), Some(office)), None);
++                assert_eq!(select(file, &ACTIVE.replace(flag, ""), Some(office)), None);
 +            }
 +        }
 +        for file in [
@@ -1093,56 +1166,70 @@ index 0000000..a356ea0
 +            "a.lnk",
 +            "file.drawio.svg.bat",
 +            "folder.docx\\a.rtf",
++            "README",
 +        ] {
-+            assert_eq!(select(file, active, Some(office)), None);
++            assert_eq!(select(file, ACTIVE, Some(office)), None);
 +        }
++        for (file, app) in [
++            ("x.txt", "Wing Notepad.exe"),
++            ("x.md", "Wing Notepad.exe"),
++            ("x.png", "Wing PhotoView.exe"),
++            ("x.mp4", "Wing Media Player.exe"),
++        ] {
++            assert_eq!(
++                select(file, ACTIVE, None),
++                Some(root.join("launchers").join(app))
++            );
++        }
++        assert_eq!(select("x.docx", ACTIVE, None), None);
++        assert!(Catalog::read("[]").unwrap().office().is_none());
++        assert!(Catalog::read("{").is_none());
++    }
++
++    #[test]
++    fn wing_open_leaves_older_ieum_the_types_it_registered() {
++        let types = catalog();
++        let root = Path::new(r"C:\Wing");
++        let office = Path::new(r"C:\Users\a\AppData\Local\Programs\IeumOffice\IeumOffice.exe");
++        let older = |_: &Path, ext: &str| ["docx", "md"].contains(&ext);
++        let select = |file: &str| choose(Path::new(file), ACTIVE, Some(office), older, &types, root);
++        assert_eq!(select("a.DOCX").as_deref(), Some(office));
++        assert_eq!(select("a.md").as_deref(), Some(office));
++        // 0.14.3 has no picture viewer. The Wing one opens it.
 +        assert_eq!(
-+            select("x.txt", active, None),
-+            Some(root.join(r"launchers\Wing Notepad.exe"))
-+        );
-+        assert_eq!(
-+            select("x.png", active, None),
++            select("a.png"),
 +            Some(root.join(r"launchers\Wing PhotoView.exe"))
 +        );
-+        assert_eq!(
-+            select("x.log", active, Some(office)),
-+            Some(root.join(r"launchers\Wing Notepad.exe"))
-+        );
-+        assert_eq!(
-+            select("x.mp4", active, Some(office)),
-+            Some(root.join(r"launchers\Wing Media Player.exe"))
-+        );
-+        assert_eq!(select("x.docx", active, None), None);
-+        assert!(OfficeTypes::read("[]").is_none());
++        assert_eq!(select("a.json"), None);
++        for (version, all) in [
++            ("0.14.4.0", true),
++            ("0.15.0.0", true),
++            ("1.0", true),
++            ("0.14.3.0", false),
++            ("0.9.12", false),
++            ("", false),
++        ] {
++            assert_eq!(whole_list(version), all, "{version}");
++        }
 +    }
 +
 +    #[test]
 +    fn wing_open_routes_only_enabled_types() {
-+        let active = "associations=1\r\nfiles=1\r\nnote=1\r\nphoto=1\r\nmedia=1\r\n";
++        let types = catalog();
 +        for (ext, app, setting) in [
-+            ("TXT", "Wing Notepad.exe", "note"),
++            ("txt", "Wing Notepad.exe", "note"),
 +            ("log", "Wing Notepad.exe", "note"),
-+            ("JPG", "Wing PhotoView.exe", "photo"),
-+            ("Jpeg", "Wing PhotoView.exe", "photo"),
-+            ("png", "Wing PhotoView.exe", "photo"),
-+            ("bmp", "Wing PhotoView.exe", "photo"),
-+            ("MP4", "Wing Media Player.exe", "media"),
-+            ("Mp3", "Wing Media Player.exe", "media"),
-+            ("wav", "Wing Media Player.exe", "media"),
++            ("jpg", "Wing PhotoView.exe", "photo"),
++            ("webp", "Wing PhotoView.exe", "photo"),
++            ("mp4", "Wing Media Player.exe", "media"),
++            ("flac", "Wing Media Player.exe", "media"),
 +        ] {
-+            assert_eq!(target(ext, active), Some(app));
-+            for flag in ["associations", "files", setting] {
-+                assert_eq!(
-+                    target(
-+                        ext,
-+                        &active.replace(&format!("{flag}=1"), &format!("{flag}=0"))
-+                    ),
-+                    None
-+                );
-+            }
++            assert_eq!(types.app(ext, ACTIVE), Some(app));
++            let off = ACTIVE.replace(&format!("{setting}=1"), &format!("{setting}=0"));
++            assert_eq!(types.app(ext, &off), None);
 +        }
 +        for ext in ["", "jpg.exe", "lnk", "pdf", "hwpx", "bat"] {
-+            assert_eq!(target(ext, active), None);
++            assert_eq!(types.app(ext, ACTIVE), None);
 +        }
 +    }
 +

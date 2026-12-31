@@ -1,48 +1,74 @@
 $ErrorActionPreference='Stop'
 $project=Split-Path -Parent $PSScriptRoot
 . "$project\installer\wing.ps1" features | Out-Null
+$KO=$false
 $cfg=@{associations='1';note='1';media='1';photo='1'}
 $IeumExe=(Get-Process -Id $PID).Path
 $script:verified=0
 function Assert-Default($ok,$label){if(!$ok){throw "FAILED $label"}; $script:verified++}
 & {
   function Get-ItemPropertyValue { $script:testBuild }
-  foreach($n in @(17763,19041,19044,19045,22000,22631,26100)){
+  foreach($n in @(17134,17763,19041,19044,19045,22000,22631,26100)){
     $script:testBuild=$n
-    Assert-Default ((Test-WingDefaultAutomationSupported) -eq ($n -ge 17763)) "build $n automation"
-    Assert-Default ((Test-WingModernDefaultPage) -eq ($n -ge 22000)) "build $n Settings selection"
+    $expected=if($n -ge 22000){'settings'}elseif($n -ge 17763){'chooser'}else{$null}
+    Assert-Default ((Get-WingDefaultMethod) -eq $expected) "build $n"
   }
 }
 & {
-  function Test-WingDefaultAutomationSupported { $false }
-  function Initialize-WingDefaultAutomation {throw 'Windows 10 should never run Windows 11 automation'}
-  function Get-WingPreferredTypes {throw 'Windows 10 automation must exit before selecting types'}
-  Invoke-WingDefaultAutomation $cfg
+  # The registry drive of PowerShell goes through every neighbour of a missing key. The window took 10 seconds to open.
+  $root='HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts'
+  $clock=[Diagnostics.Stopwatch]::StartNew()
+  $found=@{};foreach($ext in @($FileTypes.Values|ForEach-Object {$_})+'.wing-missing'){$found[$ext]=Get-Choice $ext}
+  Assert-Default ($clock.Elapsed.TotalSeconds -lt 2) "the choices of all types are read at once, took $($clock.Elapsed.TotalSeconds) s"
+  Assert-Default ($null -eq $found['.wing-missing']) 'a type without a choice'
+  foreach($ext in '.txt','.jpg','.mp4'){
+    $item=Get-ItemProperty -LiteralPath "$root\$ext\UserChoiceLatest\ProgId" -ErrorAction SilentlyContinue
+    if(!$item.ProgId){$item=Get-ItemProperty -LiteralPath "$root\$ext\UserChoice" -ErrorAction SilentlyContinue}
+    Assert-Default ($found[$ext] -eq $item.ProgId) "the choice of $ext"
+  }
+}
+# The app of the test host stands in for IeumOffice. Neither its version nor choices on this PC count.
+function Get-WingOfficeVersion {[version]'0.14.4'}
+function Get-Choice([string]$ext){$script:choice[$ext]}
+$script:choice=@{}
+& {
+  function Get-WingDefaultMethod {'chooser'}
   $manual=@(Get-WingDefaultGroups @([pscustomobject]@{Tool='ieum';Pending=@('.md','.docx')}) @('.docx'))
-  Assert-Default ($manual.Count -eq 1 -and $manual[0].Uri -eq 'ms-settings:defaultapps' -and $manual[0].Types.Count -eq 2) 'Windows 10 manual fallback'
+  Assert-Default ($manual.Count -eq 1 -and $manual[0].Uri -eq 'ms-settings:defaultapps' -and $manual[0].Types.Count -eq 2) 'Windows 10 has no page for one app'
+  $IeumExe="$env:LOCALAPPDATA\Programs\IeumOffice\IeumOffice.exe"
+  function Get-WingDefaultMethod {'settings'}
+  $own=@(Get-WingDefaultGroups @([pscustomobject]@{Tool='ieum';Pending=@('.docx')}) @('.docx'))
+  Assert-Default ($own[0].Uri -eq 'ms-settings:defaultapps?registeredAppUser=IeumOffice') 'an IeumOffice for one user has its page there'
+}
+& {
+  # An older IeumOffice opens only what it registered, for all users or for this one.
+  function Get-WingOfficeVersion {[version]'0.14.3'}
+  function Get-Item([string]$LiteralPath,[string]$ErrorAction){
+    if($LiteralPath -ne 'HKCU:\Software\IeumOffice\Capabilities\FileAssociations'){return}
+    $entry=[pscustomobject]@{};$entry|Add-Member ScriptMethod GetValueNames { @('.docx','.hwp','.unknown') };$entry
+  }
+  Assert-Default (((Get-WingOfficeTypes|Sort-Object) -join ',') -ceq '.docx,.hwp') 'types that the installed IeumOffice cannot open are left alone'
+  $rest=@(Get-WingPreferredTypes $cfg)
+  Assert-Default ($rest[1].Extensions -contains '.md' -and $rest[1].Extensions -contains '.txt' -and $rest[2].Extensions -contains '.png') 'Notepad and PhotoView take those over'
 }
 # Exercise the Windows 11 fixtures on either test host.
-function Test-WingDefaultAutomationSupported { $true }
-function Test-WingModernDefaultPage { $true }
-Assert-Default (Test-Wing10FileRow '.txt, TXT file' '.txt') 'match full file extension'
-Assert-Default (!(Test-Wing10FileRow '.txtx, typo' '.txt')) 'reject similar extension'
-Assert-Default (!(Test-Wing10FileRow '.mdx' '.md')) 'reject markdown prefix'
+function Get-WingDefaultMethod {'settings'}
 # All OS-level lookups below are fixtures. Never open Settings or mutate a choice.
 function Start-Process {throw 'No external UI in this test'}
 function Get-WingEffectiveApp([string]$ext){
   if($ext -in '.md','.markdown'){return $IeumExe}
-  if($ext -eq '.log'){return Join-Path $Root 'launchers\Wing Notepad.exe'}
+  if($ext -in '.log','.ini','.cfg'){return Join-Path $Root 'launchers\Wing Notepad.exe'}
   'other.exe'
 }
 $groups=@(Get-WingDefaultState $cfg)
-Assert-Default (($groups.Count -eq 3) -and ($groups[0].Count -eq 36) -and $groups[1].Count -eq 2 -and $groups[2].Count -eq 3) '36 Office + 2 text + 3 media'
+Assert-Default ((($groups|ForEach-Object {$_.Tool+$_.Count}) -join ' ') -ceq 'ieum36 note4 photo3 media13') 'every type has one app'
 Assert-Default (($groups[1].Pending -join ',') -ceq '.txt' -and $groups[0].Pending -notcontains '.txt') 'TXT appears only under Notepad'
 Assert-Default ($groups[0].Pending -notcontains '.md' -and $groups[0].Pending -notcontains '.markdown') 'correct Markdown associations disappear'
 $split=@(Get-WingDefaultGroups $groups @('.docx','.hwp','.hwpx'))
-Assert-Default ($split.Count -eq 4 -and $split[0].Uri -eq 'ms-settings:defaultapps?registeredAppMachine=IeumOffice' -and $split[0].Types.Count -eq 3) 'registered Office types use the machine page'
+Assert-Default ($split.Count -eq 5 -and $split[0].Uri -eq 'ms-settings:defaultapps?registeredAppMachine=IeumOffice' -and $split[0].Types.Count -eq 3) 'registered Office types use the machine page'
 Assert-Default ($split[1].Uri -eq 'ms-settings:defaultapps' -and $split[1].Types -notcontains '.hwp') 'remaining types use Windows search'
-Assert-Default ($split[2].Uri -eq 'ms-settings:defaultapps?registeredAppUser=Wing%20Notepad' -and $split[3].Uri -eq 'ms-settings:defaultapps?registeredAppUser=Wing%20Media%20Player') 'per-user links are escaped'
-Assert-Default (@($split.Types|Sort-Object -Unique).Count -eq 38) 'distinct unresolved types'
+Assert-Default ($split[2].Uri -eq 'ms-settings:defaultapps?registeredAppUser=Wing%20Notepad' -and $split[4].Uri -eq 'ms-settings:defaultapps?registeredAppUser=Wing%20Media%20Player') 'per-user links are escaped'
+Assert-Default (@($split.Types|Sort-Object -Unique).Count -eq 51) 'distinct unresolved types'
 Assert-Default ((Get-WingDefaultReport @{associations='0'}).Total -eq 0) 'disabled integration has no targets'
 $off=@(Get-WingPreferredTypes @{associations='1';note='0'})
 Assert-Default ($off.Count -eq 1 -and $off[0].Extensions -contains '.txt') 'disabled Notepad falls back to Office'
@@ -50,21 +76,22 @@ $expected=@{}
 foreach($row in (Get-WingPreferredTypes $cfg)){foreach($ext in $row.Extensions){$expected[$ext]=$row.Executable}}
 function Get-WingEffectiveApp([string]$ext){$expected[$ext]}
 $done=Get-WingDefaultReport $cfg
-Assert-Default ($done.Total -eq 41 -and !$done.Pending -and !$done.Groups.Count) 'all complete'
+Assert-Default ($done.Total -eq 56 -and !$done.Pending -and !$done.Groups.Count) 'all complete'
 & {
   function New-WingDefaultReview {throw 'unexpected setup dialog'}
   Show-WingDefaultReview $cfg -FirstRun
   Show-WingDefaultReview @{associations='0'} -FirstRun
 }
-if($IsWindows){
+if($env:OS -eq 'Windows_NT'){
   # Construct and rebind controls off-screen without a message loop or any user input.
   $view=New-WingDefaultReview
   try{
-    Set-WingDefaultReview $view ([pscustomobject]@{Total=41;Pending=38;Groups=$split})
-    Assert-Default ($view.Rows[2].Types.Text -eq '.txt' -and $view.Rows[2].Button.Tag -eq $split[2].Uri -and $view.Summary.Text -match '38') 'Notepad row and pending count'
+    Set-WingDefaultReview $view ([pscustomobject]@{Total=56;Pending=51;Groups=$split})
+    Assert-Default ($view.Rows[2].Types.Text -eq '.txt' -and $view.Rows[2].Button.Tag -eq $split[2].Uri -and $view.Summary.Text -match '51') 'Notepad row and pending count'
     Set-WingDefaultReview $view $done
     Assert-Default (!$view.AutoButton.Enabled) 'no action enabled when all defaults match'
-    Assert-Default (!$view.Rows[2].Button.Tag -and $view.Summary.Text -match '41') 'live refresh clears old actions'
+    Assert-Default (!$view.Rows[2].Button.Tag -and $view.Summary.Text -match '56') 'live refresh clears old actions'
+    Assert-Default ($view.Rows.Count -ge @($split).Count) 'a row for every group'
   }finally{$view.Form.Dispose()}
 }
 # Never change real ProgIDs or extension choices in tests.
@@ -108,7 +135,7 @@ if($IsWindows){
     [IO.Directory]::Delete($Root)
   }
 }
-# Exercise the first-run and return callbacks without presenting a window.
+# Exercise the buttons and return callbacks without presenting a window.
 & {
   $script:opened=0
   function Invoke-WingDefaultAutomation($config){$script:opened++}
@@ -118,7 +145,7 @@ if($IsWindows){
     $form=[pscustomobject]@{Shown=$null;Activated=$null}
     $form|Add-Member ScriptMethod add_Shown {param($handler) $this.Shown=$handler}
     $form|Add-Member ScriptMethod add_Activated {param($handler) $this.Activated=$handler}
-    $form|Add-Member ScriptMethod ShowDialog {& $this.Shown; & $this.Activated}
+    $form|Add-Member ScriptMethod ShowDialog {& $this.Shown; & $this.Activated;if($script:answers.Count){$script:answers.Dequeue()}else{'Cancel'}}
     $form|Add-Member ScriptMethod Dispose {$script:disposed++}
     $button=[pscustomobject]@{}
     $button|Add-Member ScriptMethod add_Click {param($handler)}
@@ -127,10 +154,12 @@ if($IsWindows){
   function Read-Options {$cfg}
   function Set-WingDefaultReview($view,$report){$script:refreshed++}
   function Get-WingDefaultReport($cfg){[pscustomobject]@{Pending=1}}
-  Show-WingDefaultReview $cfg -FirstRun -AutoDefaults
-  Assert-Default ($script:opened -eq 1 -and $script:refreshed -eq 2 -and $script:disposed -eq 1) 'honor automatic setup once and recheck on return'
+  $script:answers=[Collections.Generic.Queue[string]]::new()
+  Show-WingDefaultReview $cfg -FirstRun
+  Assert-Default ($script:opened -eq 0 -and $script:refreshed -eq 2 -and $script:disposed -eq 1) 'nothing changes without the button, and a return rechecks'
+  $script:answers.Enqueue('Retry')
   Show-WingDefaultReview $cfg
-  Assert-Default ($script:opened -eq 1 -and $script:refreshed -eq 4 -and $script:disposed -eq 2) 'resuming keeps control in the review'
+  Assert-Default ($script:opened -eq 1 -and $script:refreshed -eq 6 -and $script:disposed -eq 3) 'the button connects the rest and shows the result'
 }
 Assert-Default (Test-WingPickerCaption '.docx 파일의 기본 앱 선택' '.docx') 'Korean Windows dialog'
 Assert-Default (Test-WingPickerCaption 'Select a default app for .wav files' '.wav') 'English Windows dialog'
@@ -156,11 +185,14 @@ Initialize-WingDefaultAutomation
   function Open-WingDefaultPage {$script:actions.Add('settings')}
   function Test-Path([string]$LiteralPath,$PathType){return $true}
   function Open-WingSearchedType($ext){$script:actions.Add("search $ext")}
+  function Save-WingChoices($extensions){$script:noted+=@($extensions)}
+  function Write-WingStep([string]$text){$script:steps+=$text}
+  $script:noted=@();$script:steps=@();$script:choice=@{}
   function Set-WingPickerSelection($ext,$title){
     if($script:abort){throw 'test focus loss'}
     $script:actions.Add("choose $ext $title")
   }
-  function Confirm-WingSelection($ext,$exe){$script:bound[$ext]=$exe}
+  function Confirm-WingSelection($entry){$script:bound[$entry.Extension]=$entry.Expected}
   Invoke-WingDefaultAutomation $cfg
   Assert-Default (($script:actions -join ',') -eq 'init,settings,search .json,choose .json ieum,search .png,choose .png ieum,search .txt,choose .txt note,search .mp4,choose .mp4 media') 'one Settings session, only missing types'
   $script:actions.Clear()
@@ -172,34 +204,48 @@ Initialize-WingDefaultAutomation
   $script:actions.Clear();$script:abort=$false
   Invoke-WingDefaultAutomation $cfg
   Assert-Default ($script:bound['.png'] -eq 'ieum' -and $script:bound['.mp4'] -eq 'media') 'resume only outstanding choices'
-  function Test-WingModernDefaultPage {return $false}
-  function Open-Wing10Types {$script:actions.Add('win10')}
-  function Get-Wing10List {
-    $list=[pscustomobject]@{Name='types'}
-    $list|Add-Member ScriptMethod TryGetCurrentPattern {param($pattern,$outValue) return $false}
-    $list
+  Assert-Default (($script:noted -join ',') -eq '.json,.png,.txt,.mp4,.png,.mp4') 'Wing notes its own choices only'
+
+  # The chooser of Windows 10: one window for each type, and one that fails does not stop the rest.
+  function Get-WingDefaultMethod {'chooser'}
+  function Open-WingDefaultPage {throw 'Settings has no use here'}
+  function Start-Sleep {}
+  function Select-WingChooserApp($ext,$title,$try){
+    $script:actions.Add("$ext $title $try")
+    if($script:refuse[$ext] -gt $try){if($ext -eq '.png'){throw 'closed by a click'}else{return}}
+    $script:bound[$ext]=@{ieum='ieum';note='notepad';media='media'}[$title]
   }
-  function Get-WingControls($root,$type){
-    if($type -eq 'ListItem'){
-      foreach($t in '.txtx','.md','.txt, Text document','.mp4','.mp4'){
-        [pscustomobject]@{Current=@{Name=$t;IsOffscreen=$false}}
-      }
-    }
-  }
-  function Get-Wing10RowButton($list,$ext){$ext}
-  function Set-Wing10Choice($button,$entry){
-    if($button -ne $entry.Extension){throw 'wrong row'}
-    $script:actions.Add("win10 $button")
-    Confirm-WingSelection $button $entry.Expected
-  }
-  $script:bound.Remove('.mp4');$script:bound.Remove('.txt');$script:actions.Clear()
-  Invoke-WingDefaultAutomation $cfg
-  Assert-Default (($script:actions -join ',') -eq 'init,win10,win10 .txt,win10 .mp4') 'Win10 skips similar names, completed rows and duplicates'
-  $script:actions.Clear()
-  Invoke-WingDefaultAutomation $cfg
-  Assert-Default (!$script:actions.Count) 'Win10 does not reopen Settings when complete'
-  $script:bound.Remove('.png')
-  try{Invoke-WingDefaultAutomation $cfg;throw 'expected pending row'}catch{if($_.Exception.Message -notmatch 'require confirmation'){throw}}
-  Assert-Default (!$script:bound.ContainsKey('.png')) 'Win10 leaves absent types pending'
+  $script:bound=@{'.md'='ieum'};$script:actions.Clear();$script:noted=@()
+  $script:refuse=@{'.png'=1;'.log'=2;'.mp4'=9}
+  try{Invoke-WingDefaultAutomation $cfg;throw 'expected a report'}catch{if($_.Exception.Message -ne '.mp4 (Windows kept another app)'){throw}}
+  Assert-Default (($script:actions -join ',') -eq 'init,.json ieum 0,.png ieum 0,.png ieum 1,.txt note 0,.log note 0,.log note 1,.log note 2,.mp4 media 0,.mp4 media 1,.mp4 media 2') 'three tries for each type, then the next type'
+  Assert-Default (($script:noted -join ',') -eq '.json,.png,.txt,.log') 'a failed type is not noted'
+
+  # Setup changes only what the user has not touched since before Wing.
+  $script:receipt=@{'.md'='Old.Md';'.json'=$null;'.png'='Old.Png';'.txt'='Old.Txt';'.log'='Old.Log';'.mp4'='Old.Mp4'}
+  function Read-WingReceipt($file){$script:receipt}
+  function Start-Process([string]$FilePath,$ArgumentList,$WindowStyle){$script:actions.Add("start $ArgumentList")}
+  $script:refuse=@{};$script:bound=@{};$script:actions.Clear();$script:steps=@()
+  $script:choice=@{'.md'='Old.Md';'.png'='New.Viewer';'.txt'='AchmageWing.note';'.log'='AchmagePDFCraft.Document';'.mp4'='Old.Mp4'}
+  $silent=$env:WING_SILENT
+  try{
+    $env:WING_SILENT='1'
+    Connect-WingDefaults $cfg
+    Assert-Default (!$script:actions.Count -and $script:steps.Count -eq 1 -and $script:steps[0] -like '*4*') 'a silent setup opens no window and says what is left'
+    $env:WING_SILENT=$null
+    Connect-WingDefaults $cfg
+    Assert-Default (($script:actions -join ',') -eq 'init,.md ieum 0,.json ieum 0,.txt note 0,.mp4 media 0') 'later choices of the user stay'
+    $script:bound=@{};$script:refuse=@{'.md'=9};$script:actions.Clear()
+    Connect-WingDefaults $cfg
+    Assert-Default ($script:actions[-1] -eq 'start defaults' -and $script:bound['.mp4'] -eq 'media') 'a type that cannot be set never fails setup'
+  }finally{$env:WING_SILENT=$silent}
+
+  Assert-Default ((Test-WingAutoDefaults @{associations='1';defaults='auto'}) -and !(Test-WingAutoDefaults @{associations='1';defaults='ask'}) -and !(Test-WingAutoDefaults @{associations='0';defaults='auto'})) 'the stored answer counts'
+  Assert-Default (Test-WingAutoDefaults @{associations='1'}) 'no answer from an earlier version on Windows 10'
+  function Get-WingDefaultMethod {'settings'}
+  $script:bound=@{}
+  Assert-Default (!(Test-WingAutoDefaults @{associations='1'})) 'no earlier yes on Windows 11'
+  $script:bound=@{'.txt'='notepad'}
+  Assert-Default (Test-WingAutoDefaults @{associations='1'}) 'an earlier yes on Windows 11'
 }
 Write-Output "Passed $script:verified Windows default review checks"

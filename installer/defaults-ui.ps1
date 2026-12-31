@@ -7,6 +7,7 @@ if('WingSettingsHost' -as [type]){return}
 Add-Type -TypeDefinition @"
 using System;
 using System.Text;
+using System.Threading;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 public static class WingDefaultUia {
@@ -21,6 +22,33 @@ public static class WingSettingsHost {
  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
  public static string ClassName(IntPtr h) {var c=new StringBuilder(256); GetClassName(h,c,256);return c.ToString();}
  public static IntPtr[] Children(IntPtr h){var a=new List<IntPtr>();EnumChildWindows(h, (k,p)=>{a.Add(k);return true;},IntPtr.Zero);return a.ToArray();}
+}
+[ComImport,Guid("6A283FE2-ECFA-4599-91C4-E80957137B26"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IOpenWithLauncher {[PreserveSig] int Launch(IntPtr owner,[MarshalAs(UnmanagedType.LPWStr)] string name,int flags);}
+// The app chooser of Windows 10, the only place there that accepts a default app for one type.
+public static class WingChooser {
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr parent,IntPtr after,string name,string title);
+ [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h,uint message,IntPtr w,IntPtr l);
+ static Thread worker;
+ static int result;
+ public static bool Busy {get {return worker!=null && worker.IsAlive;}}
+ public static string Result {get {return "0x"+result.ToString("x8");}}
+ // The name of a type without a file: Windows notes the choice and has nothing to open.
+ // The call returns when the window closes, so it gets a thread of its own.
+ public static void Open(string type) {
+  result=-1;
+  worker=new Thread(()=>{
+   try {
+    var chooser=Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("e44e9428-bdbc-4987-a099-40dc8fd255e7")));
+    result=((IOpenWithLauncher)chooser).Launch(IntPtr.Zero,type,5);
+    Marshal.FinalReleaseComObject(chooser);
+   } catch(Exception e) {result=Marshal.GetHRForException(e);}
+  });
+  worker.SetApartmentState(ApartmentState.STA);worker.IsBackground=true;worker.Start();
+ }
+ public static IntPtr Window {get {return FindWindowExW(IntPtr.Zero,IntPtr.Zero,"Shell_Flyout",null);}}
+ public static IntPtr View {get {return FindWindowExW(Window,IntPtr.Zero,"DirectUIHWND",null);}}
+ public static void Close() {if(Window!=IntPtr.Zero)PostMessageW(Window,0x10,IntPtr.Zero,IntPtr.Zero);}
 }
 "@
 }
@@ -113,12 +141,12 @@ function Invoke-WingChooserButton($button){
   }
   throw 'Windows did not display a default app chooser'
 }
-function Confirm-WingSelection($ext,$expected){
+function Confirm-WingSelection($entry){
  for($i=0;$i -lt 34;$i++){
    Start-Sleep -Milliseconds 110
-   if((Get-WingEffectiveApp $ext) -eq $expected -and (Get-WingSettingsPage)){return}
+   if((Test-WingDefault $entry) -and (Get-WingSettingsPage)){return}
  }
- throw "No verified Windows association for $ext"
+ throw "No verified Windows association for $($entry.Extension)"
 }
 function Get-WingExtensionEntry($page){
  if(!$page -or !(Get-WingControl $page 'SettingsGroupDefaultAppsSetAny_GroupTitleTextBlock')){return}
@@ -158,35 +186,150 @@ function Open-WingDefaultPage {
   throw 'Windows Default apps did not open in the foreground'
 }
 
-function Invoke-WingDefaultAutomation($options){
-  if(!(Test-WingDefaultAutomationSupported)){return}
-  # The plan comes from the installed catalog and the user's enabled options only.
-  # Stop on focus loss, ambiguous selection or a mismatched shell result.
-  $todo=@(foreach($row in (Get-WingPreferredTypes $options)){
-    foreach($ext in $row.Extensions){
-      if((Get-WingEffectiveApp $ext) -ine $row.Executable){
-        [pscustomobject]@{Tool=$row.Tool;Extension=$ext;Expected=$row.Executable}
-      }
+# Any other window of this class belongs to someone else.
+function Get-WingChooserView {
+  $top=[WingChooser]::Window
+  if($top -eq [IntPtr]::Zero){return}
+  [int]$ownerId=0
+  $null=[WingDefaultUia]::GetWindowThreadProcessId($top,[ref]$ownerId)
+  if((Get-Process -Id $ownerId -ErrorAction SilentlyContinue).Path -ine "$env:windir\System32\OpenWith.exe"){return}
+  $view=[WingChooser]::View
+  if($view -ne [IntPtr]::Zero){$ae::FromHandle($view)}
+}
+function Test-WingChooserCaption([string]$caption,[string]$ext){
+  $caption -match ('(?<![a-z0-9.])'+[regex]::Escape($ext)+'(?![a-z0-9])')
+}
+# The type is read back from the window before the choice, and the result from Windows after it.
+# Two installed copies of one app have the same name there, so each try takes the next one.
+function Select-WingChooserApp([string]$ext,[string]$title,[int]$try){
+  if([WingChooser]::Window -ne [IntPtr]::Zero){throw 'Another app chooser is open'}
+  [WingChooser]::Open($ext)
+  try{
+    $button=$null
+    for($i=0;$i -lt 400 -and !$button;$i++){
+      if(![WingChooser]::Busy){throw "No app chooser ($([WingChooser]::Result))"}
+      Start-Sleep -Milliseconds 20
+      # The window fills in steps. Look from its root each time.
+      try{$view=Get-WingChooserView;if($view){$button=Get-WingControl $view 'ConfirmButton'}}
+      catch [System.Windows.Automation.ElementNotAvailableException]{}
     }
-  })
-  if(!$todo.Count){return}
+    if(!$button){throw 'The app chooser stayed empty'}
+    $always=Get-WingControl $view 'checkbox'
+    if(!$always -or !(Test-WingChooserCaption $always.Current.Name $ext)){throw 'The app chooser is for another type'}
+    # Every app that is registered for the type is in the first list.
+    $apps=@($view.FindAll($ts::Descendants,[System.Windows.Automation.PropertyCondition]::new($ae::NameProperty,$title))|
+      Where-Object {$_.Current.ClassName -eq 'AppListTileElement'})
+    if(!$apps.Count){throw "$title is not in the list"}
+    $apps[$try % $apps.Count].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    $toggle=$always.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    if($toggle.Current.ToggleState -ne 'On'){$toggle.Toggle()}
+    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    for($i=0;$i -lt 200 -and [WingChooser]::Busy;$i++){Start-Sleep -Milliseconds 20}
+    if([WingChooser]::Busy){throw 'The app chooser did not close'}
+  }finally{
+    if([WingChooser]::Busy){
+      [WingChooser]::Close()
+      for($i=0;$i -lt 100 -and [WingChooser]::Busy;$i++){Start-Sleep -Milliseconds 20}
+    }
+  }
+}
+# An entry has the program that should open the type, or the earlier program id to return to.
+function Test-WingDefault($entry){
+  if($entry.Expected){return (Get-WingEffectiveApp $entry.Extension) -ieq $entry.Expected}
+  $now=Get-WingEffectiveId $entry.Extension
+  # Windows may note the same app under another program id.
+  $now -ieq $entry.Id -or ($now -and (Get-WingAppName $now) -and (Get-WingAppName $now) -eq (Get-WingAppName $entry.Id))
+}
+function Get-WingEntryTitle($entry){
+  $ext=$entry.Extension
+  if($entry.Expected){
+    if(!(Test-Path -LiteralPath $entry.Expected -PathType Leaf)){throw "Application missing ($ext)"}
+    return Get-WingPickerTitle $entry.Tool $ext
+  }
+  $title=Get-WingAppName $entry.Id
+  if(!$title){throw "Earlier app is gone ($ext)"}
+  $title
+}
+function Set-WingDefaults($entries){
+  $method=Get-WingDefaultMethod
+  $todo=@($entries|Where-Object {!(Test-WingDefault $_)})
+  if(!$method -or !$todo.Count){return}
   $gate=[Threading.Mutex]::new($false,('Local\AchmageWing.DefaultApps.'+(Get-Scope)))
   try{$owned=$gate.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
   if(!$owned){$gate.Dispose();throw 'Another file association check is running'}
+  $done=@();$missed=@()
   try{
     Initialize-WingDefaultAutomation
     $ae=[System.Windows.Automation.AutomationElement]
     $ts=[System.Windows.Automation.TreeScope]
-    if(!(Test-WingModernDefaultPage)){Invoke-Wing10Defaults $todo;return}
-    Open-WingDefaultPage
+    if($method -eq 'settings'){Open-WingDefaultPage}
     foreach($entry in $todo){
       $ext=$entry.Extension
-      if((Get-WingEffectiveApp $ext) -ieq $entry.Expected){continue}
-      if(!(Test-Path -LiteralPath $entry.Expected -PathType Leaf)){throw "Application missing ($ext)"}
-      $title=Get-WingPickerTitle $entry.Tool $ext
-      Open-WingSearchedType $ext
-      Set-WingPickerSelection $ext $title
-      Confirm-WingSelection $ext $entry.Expected
+      if(Test-WingDefault $entry){continue}
+      if($method -eq 'settings'){
+        # Settings acts on the window in front. Stop on focus loss or any doubt about the target.
+        $title=Get-WingEntryTitle $entry
+        Open-WingSearchedType $ext
+        Set-WingPickerSelection $ext $title
+        Confirm-WingSelection $entry
+      }else{
+        # Every type has a window of its own here. One that fails says nothing about the next, and
+        # a click elsewhere only closes it, so another try is worth it.
+        $why=$null
+        foreach($try in 0..2){
+          $why=$null
+          try{
+            $title=Get-WingEntryTitle $entry
+            Select-WingChooserApp $ext $title $try
+            for($i=0;$i -lt 40 -and !(Test-WingDefault $entry);$i++){Start-Sleep -Milliseconds 50}
+            if(!(Test-WingDefault $entry)){throw 'Windows kept another app'}
+            break
+          }catch{$why=$_.Exception.Message}
+        }
+        if($why){$missed+="$ext ($why)";continue}
+      }
+      $done+=$ext
+      Write-WingStep "  $ext  ->  $title"
     }
-  }finally{$gate.ReleaseMutex();$gate.Dispose()}
+    if($missed.Count){throw ($missed -join ', ')}
+  }finally{
+    if($done.Count){Save-WingChoices $done}
+    $gate.ReleaseMutex();$gate.Dispose()
+  }
+}
+# The plan comes from the installed catalog and the user's enabled options only.
+function Get-WingDefaultPlan($options){
+  foreach($row in (Get-WingPreferredTypes $options)){
+    foreach($ext in $row.Extensions){
+      if(!(Test-WingOtherAchmageApp $ext)){
+        [pscustomobject]@{Tool=$row.Tool;Extension=$ext;Expected=$row.Executable}
+      }
+    }
+  }
+}
+function Invoke-WingDefaultAutomation($options){Set-WingDefaults @(Get-WingDefaultPlan $options)}
+# Earlier versions kept no answer. On Windows 10 they could not set the types, so nothing shows what
+# the user wanted. On Windows 11 a type that opens in Wing shows that the answer was yes.
+function Test-WingAutoDefaults($options){
+  if($options.associations -ne '1'){return $false}
+  if($options.defaults){return $options.defaults -eq 'auto'}
+  (Get-WingDefaultMethod) -eq 'chooser' -or @(Get-WingDefaultState $options|Where-Object {$_.Pending.Count -lt $_.Count}).Count -gt 0
+}
+# For setup and upgrades: only types whose app is still the one from before Wing. A later choice of
+# the user stays, and a type that cannot be set never fails the installation.
+function Connect-WingDefaults($options){
+  $before=Read-WingReceipt $TypeReceipt
+  $todo=@(Get-WingDefaultPlan $options|Where-Object {
+    $now=Get-Choice $_.Extension
+    (!$now -or $now -eq $before[$_.Extension] -or $now -like 'AchmageWing.*') -and !(Test-WingDefault $_)
+  })
+  if(!$todo.Count){return}
+  # The choice happens in windows of Windows itself, and a silent setup shows none.
+  if($env:WING_SILENT){Write-WingStep "Run aw defaults to connect $($todo.Count) file types.|aw defaults를 실행하면 파일 형식 $($todo.Count)개를 연결합니다.";return}
+  Write-WingStep "Setting $($todo.Count) default apps. App chooser windows open for a moment each. Please leave the mouse and keyboard alone until this ends.|기본 앱 $($todo.Count)개를 연결합니다. 앱 선택 창이 잠깐씩 열립니다. 끝날 때까지 마우스와 키보드를 쓰지 마세요."
+  try{Set-WingDefaults $todo}
+  catch{
+    Write-WingStep ((Local-Label 'These types are left. Run aw defaults to connect them|남은 형식이 있습니다. aw defaults로 이어서 연결하세요')+': '+$_.Exception.Message)
+    Start-Process -FilePath $Aw -ArgumentList 'defaults' -WindowStyle Hidden
+  }
 }

@@ -1,63 +1,104 @@
 # Reversible integration. UserChoice is read only, including when this script runs elevated.
-$FileTypes=[ordered]@{note=@('.txt','.log');photo=@('.jpg','.jpeg','.png','.bmp');media=@('.mp4','.mp3','.wav')}
-$IeumExe=Join-Path $env:ProgramFiles 'IeumOffice\IeumOffice.exe'
+# RustyFiles and Smooth read the same lists from features.json.
+function ConvertTo-WingExtensions($names){
+  foreach($name in $names){
+    if($name -cnotmatch '^[a-z0-9]{1,20}$'){throw 'Invalid file extension'}
+    '.'+$name
+  }
+}
+$FileTypes=[ordered]@{}
+foreach($tool in 'note','photo','media'){
+  $FileTypes[$tool]=@(ConvertTo-WingExtensions ($Features|Where-Object key -eq $tool).extensions)
+}
 $officeCatalog=($Features|Where-Object key -eq 'associations').ieumOffice
-$FileTypes['ieum']=@($officeCatalog.extensions|ForEach-Object {
-  if($_ -cnotmatch '^[a-z0-9]{1,20}$'){throw 'Invalid IeumOffice file extension'}
-  '.'+$_
-})
+$FileTypes['ieum']=@(ConvertTo-WingExtensions $officeCatalog.extensions)
+# Installed for every user of this PC, or for this user only.
+$IeumExe=Join-Path $env:ProgramFiles 'IeumOffice\IeumOffice.exe'
+$officeForUser=Join-Path $env:LOCALAPPDATA 'Programs\IeumOffice\IeumOffice.exe'
+if(![IO.File]::Exists($IeumExe) -and [IO.File]::Exists($officeForUser)){$IeumExe=$officeForUser}
+function Get-WingOfficeVersion {
+  $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($IeumExe)
+  [version]::new($v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart)
+}
+# IeumOffice opens the whole list from 0.14.4 on. An older one opens only what it registered.
+function Get-WingOfficeTypes {
+  if((Get-WingOfficeVersion) -ge [version]'0.14.4'){return $FileTypes['ieum']}
+  $own=foreach($hive in 'HKLM:','HKCU:'){
+    $key=Get-Item -LiteralPath "$hive\Software\IeumOffice\Capabilities\FileAssociations" -ErrorAction SilentlyContinue
+    if($key){$key.GetValueNames()}
+  }
+  $FileTypes['ieum']|Where-Object {$_ -in $own}
+}
 function Test-WingFileTool($cfg,[string]$tool) {
   if($cfg.associations -ne '1'){return $false}
   if($tool -eq 'ieum'){return [IO.File]::Exists($IeumExe)}
   return ($cfg[$tool] -eq '1')
 }
+# The app of each type before Wing, and the choice that Wing made in its place.
 $TypeReceipt=Join-Path $HomeDir 'default-apps-before.json'
+$ChoiceReceipt=Join-Path $HomeDir 'default-apps-set.json'
+# An earlier app that did not exist is null. 1.4.0 and 1.5.0 saved {} in its place.
+function Read-WingReceipt([string]$file){
+  if(![IO.File]::Exists($file)){return @{}}
+  $map=[IO.File]::ReadAllText($file)|ConvertFrom-WingJson
+  foreach($name in @($map.Keys)){if($map[$name] -isnot [string]){$map[$name]=$null}}
+  $map
+}
 function Get-Choice([string]$Ext) {
-  $base="HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$Ext"
+  # (HKCU: goes through every neighbour of a missing key, which took 0.15 s for each type)
+  $base="HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$Ext"
   foreach($sub in 'UserChoiceLatest\ProgId','UserChoice'){
-    $item=Get-ItemProperty -LiteralPath "$base\$sub" -ErrorAction SilentlyContinue
-    if($item.ProgId){return $item.ProgId}
+    $id=[Microsoft.Win32.Registry]::GetValue("$base\$sub",'ProgId',$null)
+    if($id){return $id}
   }
 }
 function Save-Choices {
   # When upgrading, never replace the pre-install value of an existing type,
   # including an explicitly missing value. Add only newly supported types.
-  $prior=if(Test-Path -LiteralPath $TypeReceipt){
-    [IO.File]::ReadAllText($TypeReceipt)|ConvertFrom-WingJson
-  }else{@{}}
+  $prior=Read-WingReceipt $TypeReceipt
   $changed=$false
   foreach($tool in $FileTypes.Keys){
     if($tool -eq 'ieum' -and ![IO.File]::Exists($IeumExe)){continue}
     foreach($ext in $FileTypes[$tool]){
-      if(!$prior.Contains($ext)){$prior[$ext]=Get-Choice $ext;$changed=$true}
+      if($prior.Contains($ext)){continue}
+      # Without a choice of the user, note the app that Windows opens anyway. A choice from an
+      # earlier installation of Wing says nothing about the app before it.
+      $id=Get-Choice $ext
+      if(!$id -or $id -like 'AchmageWing.*'){$id=Get-WingEffectiveId $ext}
+      if($id -like 'AchmageWing.*'){$id=$null}
+      $prior[$ext]=if($id){$id}else{$null}
+      $changed=$true
     }
   }
   if($changed){Write-WingText $TypeReceipt ($prior|ConvertTo-Json -Compress)}
 }
-function Get-DefaultsToRestore($keep=@{}) {
-  $before=if(Test-Path -LiteralPath $TypeReceipt){[IO.File]::ReadAllText($TypeReceipt)|ConvertFrom-Json}
+function Save-WingChoices($extensions) {
+  $made=Read-WingReceipt $ChoiceReceipt
+  foreach($ext in $extensions){$made[$ext]=[string](Get-Choice $ext)}
+  if($made.Count){Write-WingText $ChoiceReceipt ($made|ConvertTo-Json -Compress)}
+}
+# Types that still open where Wing put them. A choice that the user made later stays.
+function Get-WingOwnChoices($keep=@{}) {
+  $before=Read-WingReceipt $TypeReceipt
+  $made=Read-WingReceipt $ChoiceReceipt
   foreach($tool in $FileTypes.Keys){
     if(Test-WingFileTool $keep $tool){continue}
     foreach($ext in $FileTypes[$tool]){
-      if((Get-Choice $ext) -eq "AchmageWing.$tool"){
-        $prior=if($before -and $before.$ext){$before.$ext}else{Local-Label 'Choose an app|앱 선택'}
-        "$ext    $prior"
+      $id=Get-Choice $ext
+      if($id -eq "AchmageWing.$tool" -or ($tool -eq 'ieum' -and $id -like 'IeumOffice.*' -and $id -eq $made[$ext])){
+        [pscustomobject]@{Extension=$ext;Id=$before[$ext]}
       }
     }
   }
 }
-function Confirm-DefaultSwitch($keep=@{}) {
-  $pending=@(Get-DefaultsToRestore $keep)
-  if(!$pending.Count){return}
-  Add-Type -AssemblyName System.Windows.Forms
-  $prompt=Local-Label 'Choose another app in Windows for these extensions, then retry. Previous choices are shown where known.|Windows 기본 앱에서 아래 확장자의 앱을 다시 선택한 후 재시도하세요. 기록된 이전 연결을 함께 표시합니다.'
-  $nl=[Environment]::NewLine
-  Start-Process 'ms-settings:defaultapps'
-  while($pending.Count){
-    $a=[Windows.Forms.MessageBox]::Show(($prompt+$nl+$nl+($pending -join $nl)),'Achmage Wing','RetryCancel','Information')
-    if($a -ne 'Retry'){throw 'Default app selection is still pending. Wing remains installed.'}
-    $pending=@(Get-DefaultsToRestore $keep)
-  }
+# Gives those types back to the app they opened in before. Call this once the registration of Wing
+# is gone: most types have then returned by themselves, and nothing here can block a removal.
+function Restore-WingChoices($keep=@{}) {
+  $todo=@(Get-WingOwnChoices $keep|Where-Object {$_.Id -and !(Test-WingDefault $_)})
+  if(!$todo.Count -or $env:WING_SILENT){return}
+  Write-WingStep "Returning $($todo.Count) file types to their earlier apps. App chooser windows open for a moment.|파일 형식 $($todo.Count)개를 이전 앱으로 되돌립니다. 앱 선택 창이 잠깐씩 열립니다."
+  try{Set-WingDefaults $todo}
+  catch{Write-WingStep ((Local-Label 'Windows picks the app for these types from now on|이 형식은 Windows 기본값으로 열립니다')+': '+$_.Exception.Message)}
 }
 function Assert-RegistrationFree($cfg){
   if($cfg.associations -ne '1'){return}
@@ -66,23 +107,11 @@ function Assert-RegistrationFree($cfg){
     $id="AchmageWing.$tool"
     $cap="Software\Achmage\Wing\Capabilities\$tool"
     $registered=Get-Item -LiteralPath 'HKCU:\Software\RegisteredApplications' -ErrorAction SilentlyContinue
-    $value=$null
-    if($registered){
-      foreach($name in $id,(Get-WingAppTitle $tool)){
-        $current=$registered.GetValue($name)
-        if($null -ne $current -and $current -ne $cap){throw "Registration already exists: $name"}
-        if($current -eq $cap){$value=$current}
-      }
+    foreach($name in $id,(Get-WingAppTitle $tool)){
+      $current=if($registered){$registered.GetValue($name)}
+      if($null -ne $current -and $current -ne $cap){throw "Registration already exists: $name"}
     }
-    $key=Get-Item -LiteralPath "HKCU:\Software\Classes\$id\shell\open\command" -ErrorAction SilentlyContinue
-    # Reconstruct an incomplete registration only with evidence of Wing ownership.
-    if($value -eq $cap -and (!$key -or !$key.GetValue(''))){continue}
-    if(!$value -and $key -and $key.GetValue('') -ceq (Get-WingOpenCommand $tool) -and
-       !(Test-Path -LiteralPath "HKCU:\$cap")){continue}
-    if($value -eq $cap -and $key -and $key.GetValue('') -in @(('"'+$Aw+'" '+$tool+' "%1"'),('"'+$Bar+'" --wing '+$tool+' "%1"'),(Get-WingOpenCommand $tool))){continue}
-    if($value -or (Test-Path -LiteralPath "HKCU:\$cap") -or (Test-Path -LiteralPath "HKCU:\Software\Classes\$id")){
-      throw "Registration already exists: $id"
-    }
+    if(!(Test-WingOwnClass $tool)){throw "Registration already exists: $id"}
   }
 }
 function Wait-WingExit {
@@ -110,7 +139,6 @@ function Clear-NameIndex {
 }
 function Remove-Integrations {
   Assert-AppsClosed
-  Confirm-DefaultSwitch
   if (Test-Path -LiteralPath (Join-Path $HomeDir 'diet')) {
     & $Aw diet restore --json | Out-Null
     if ($LASTEXITCODE) {throw 'Diet recovery incomplete. The installed app and recovery records were kept.'}
@@ -134,6 +162,7 @@ function Remove-Integrations {
   Wait-WingExit
   Assert-AppsClosed
   Unregister-Apps
+  Restore-WingChoices
   Clear-NameIndex
   $cloudMarker=Join-Path $HomeDir 'wing-cloud-11.json'
   $cloudSettings=Join-Path $HomeDir 'files\settings.toml'
@@ -146,7 +175,7 @@ function Remove-Integrations {
     [IO.File]::Delete($cloudMarker)
   }
   Remove-WingPath
-  foreach($p in $SettingsFile,$TypeReceipt,(Join-Path $HomeDir 'session-report.json'),(Join-Path $HomeDir 'defaults-once')){
+  foreach($p in $SettingsFile,$TypeReceipt,$ChoiceReceipt,(Join-Path $HomeDir 'session-report.json'),(Join-Path $HomeDir 'defaults-once'),(Join-Path $HomeDir 'setup.log')){
     if(Test-Path -LiteralPath $p){[IO.File]::Delete($p)}
   }
   foreach($layout in 'single','side','stacked'){

@@ -34,7 +34,7 @@ $Aw=Join-Path $Root 'aw.exe'
 $Bar=Join-Path $Root 'bar\smooth.exe'
 $Lwm=Join-Path $Root 'wm\lwm.exe'
 $Desktop=Join-Path $Root 'wm\leopardwm.exe'
-$Features=[IO.File]::ReadAllText((Join-Path $Root 'features.json'))|ConvertFrom-Json
+$Features=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'features.json'))|ConvertFrom-Json
 $Labels=[ordered]@{}
 $Needs=@{}
 foreach($feature in $Features){
@@ -55,6 +55,17 @@ function Write-WingText([string]$Target,[string]$Text){
   $temp=$Target+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
   [IO.File]::WriteAllText($temp,$Text,[Text.UTF8Encoding]::new($false))
   if([IO.File]::Exists($Target)){[IO.File]::Replace($temp,$Target,[NullString]::Value)}else{[IO.File]::Move($temp,$Target)}
+}
+# One line for the setup window and for setup.log, which stays when setup fails.
+function Write-WingStep([string]$Text){
+  $Text=Local-Label $Text
+  Write-Host $Text
+  try{
+    $log=Join-Path $HomeDir 'setup.log'
+    [void][IO.Directory]::CreateDirectory($HomeDir)
+    if([IO.File]::Exists($log) -and [IO.FileInfo]::new($log).Length -gt 256KB){[IO.File]::Delete($log)}
+    [IO.File]::AppendAllText($log,((Get-Date -Format 'yyyy-MM-dd HH:mm:ss ')+$Action+'  '+$Text+[Environment]::NewLine))
+  }catch{}
 }
 function Get-Layout {
   Add-Type -AssemblyName System.Windows.Forms
@@ -207,9 +218,9 @@ function Get-Inventory {
     }catch{}finally{$p.Dispose()}
   }
 }
-function Get-WingEffectiveApp([string]$ext) {
-  # Query the effective shell handler. A registered option or stale UserChoice
-  # does not prove what Windows will launch.
+# Ask Windows what it really does with a type or a program id. A registered option or a stale
+# UserChoice does not prove what Windows will launch.
+function Get-WingAssociation([string]$name,[int]$kind) {
   if(!('Wing.FileHandler' -as [type])){
     Add-Type -TypeDefinition @"
 using System;
@@ -218,34 +229,45 @@ using System.Runtime.InteropServices;
 namespace Wing {
   public static class FileHandler {
     [DllImport("shlwapi.dll",CharSet=CharSet.Unicode)]
-    static extern int AssocQueryStringW(uint flags,int kind,string ext,string verb,StringBuilder result,ref uint size);
-    public static string Executable(string ext) {
+    static extern int AssocQueryStringW(uint flags,int kind,string name,string verb,StringBuilder result,ref uint size);
+    public static string Query(string name,int kind) {
       uint size=4096;
       var value=new StringBuilder((int)size);
-      return AssocQueryStringW(0,2,ext,null,value,ref size)==0 ? value.ToString() : "";
+      return AssocQueryStringW(0,kind,name,null,value,ref size)==0 ? value.ToString() : "";
     }
   }
 }
 "@
   }
-  [Wing.FileHandler]::Executable($ext)
+  [Wing.FileHandler]::Query($name,$kind)
 }
+function Get-WingEffectiveApp([string]$ext) {Get-WingAssociation $ext 2}
+function Get-WingEffectiveId([string]$ext) {
+  $id=Get-WingAssociation $ext 20
+  if($id -and $id -ne 'Unknown'){$id}
+}
+# The name that Windows shows for the app of a program id, also for Store apps.
+function Get-WingAppName([string]$id) {Get-WingAssociation $id 4}
 function Get-WingPreferredTypes($cfg) {
   $seen=@{}
   foreach($tool in 'ieum','note','photo','media'){
     if(!(Test-WingFileTool $cfg $tool)){continue}
     $expected=if($tool -eq 'ieum'){$IeumExe}else{Join-Path $Root ('launchers\'+(Get-WingAppTitle $tool)+'.exe')}
-    $exts=@(foreach($ext in $FileTypes[$tool]){
+    $offered=if($tool -eq 'ieum'){Get-WingOfficeTypes}else{$FileTypes[$tool]}
+    $exts=@(foreach($ext in $offered){
       if($tool -eq 'ieum' -and $ext -eq '.txt' -and (Test-WingFileTool $cfg 'note')){continue}
       if(!$seen.ContainsKey($ext)){$seen[$ext]=$true;$ext}
     })
     if($exts.Count){[pscustomobject]@{Tool=$tool;Extensions=$exts;Executable=$expected}}
   }
 }
+# Another Achmage app that the user picked for a type, such as PDFCraft for PDF, stays.
+function Test-WingOtherAchmageApp([string]$ext) {(Get-Choice $ext) -match '^Achmage(?!Wing\.)'}
 function Get-WingDefaultState($cfg) {
   foreach($row in Get-WingPreferredTypes $cfg){
-    $pending=@($row.Extensions|Where-Object {(Get-WingEffectiveApp $_) -ine $row.Executable})
-    [pscustomobject]@{Tool=$row.Tool;Count=$row.Extensions.Count;Pending=$pending}
+    $wanted=@($row.Extensions|Where-Object {!(Test-WingOtherAchmageApp $_)})
+    $pending=@($wanted|Where-Object {(Get-WingEffectiveApp $_) -ine $row.Executable})
+    [pscustomobject]@{Tool=$row.Tool;Count=$wanted.Count;Pending=$pending}
   }
 }
 function Show-Diagnostics {
@@ -293,7 +315,6 @@ function Show-Diagnostics {
 . (Join-Path $PSScriptRoot 'restore.ps1')
 . (Join-Path $PSScriptRoot 'settings.ps1')
 . (Join-Path $PSScriptRoot 'defaults-ui.ps1')
-. (Join-Path $PSScriptRoot 'defaults-win10.ps1')
 . (Join-Path $PSScriptRoot 'vicinae.ps1')
 $cfg=Read-Options
 Use-Environment $cfg

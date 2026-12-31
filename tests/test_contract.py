@@ -44,6 +44,13 @@ class Distribution(unittest.TestCase):
         self.assertIn('WingCheck.exe', setup)
         self.assertNotIn('windows_subsystem = "windows"', (ROOT/"core/main.rs").read_text(encoding="utf8"))
 
+    def test_check_tool_reads_the_same_types(self):
+        pack = (ROOT/"scripts/package.py").read_text(encoding="utf8")
+        self.assertIn('payload/"features.json")+",WingFeatures"', pack)
+        check = (ROOT/"integrations/WingCheck.cs").read_text(encoding="utf8")
+        self.assertIn(r'Path.Combine(Local,@"Programs\IeumOffice\IeumOffice.exe")', check)
+        self.assertNotRegex(check, r'"[a-z0-9]+(?: [a-z0-9]+){2,}"\.Split')
+
     def test_fullscreen_profiles(self):
         for name in ("single", "side", "stacked"):
             with self.subTest(layout=name):
@@ -188,12 +195,29 @@ class Distribution(unittest.TestCase):
                               ["drawio.svg", "drawio.png", "excalidraw.svg", "excalidraw.png"])
         self.assertTrue({"svg", "log", "exe", "lnk", "rtf", "odp"}.isdisjoint(catalog["extensions"]))
         page = (ROOT / "integrations/smooth-pages.rs").read_text(encoding="utf8")
-        self.assertIn("registeredAppMachine=IeumOffice", page)
+        # IeumOffice installs for every user or for one, and Windows links to these separately.
+        self.assertIn("registeredApp{scope}=IeumOffice", page)
+        self.assertIn('("LOCALAPPDATA", "Programs", "User")', page)
         self.assertIn('Act::Wing("defaults",0)', page)
-        self.assertIn('TXT · LOG', page)
         router = (ROOT / "patches/rustyfiles.patch").read_text(encoding="utf8")
-        self.assertIn('feature["ieumOffice"]', router)
         self.assertIn('office_installation()', router)
+        self.assertIn(r'("LOCALAPPDATA", r"Programs\IeumOffice\IeumOffice.exe")', router)
+
+    def test_file_types_come_from_one_list(self):
+        rows = json.loads((ROOT / "installer/features.json").read_text(encoding="utf8"))
+        types = {row["key"]: row["extensions"] for row in rows if "extensions" in row}
+        # Each of these was opened in the bundled app. OGG, Opus, WebM and AVIF were not playable.
+        self.assertEqual(types, {
+            "note": "txt log ini cfg md".split(),
+            "photo": "jpg jpeg jfif png bmp gif tif tiff webp".split(),
+            "media": "mp3 wav wma m4a aac flac mp4 m4v mkv avi wmv mov 3gp".split()})
+        self.assertIn('catalog()[index]["extensions"]',
+                      (ROOT / "integrations/smooth-pages.rs").read_text(encoding="utf8"))
+        self.assertIn('root.join("features.json")',
+                      (ROOT / "patches/rustyfiles.patch").read_text(encoding="utf8"))
+        for name in ("wing.ps1", "settings.ps1", "defaults-ui.ps1"):
+            script = (ROOT / "installer" / name).read_text(encoding="utf-8-sig")
+            self.assertNotRegex(script, r"'\.?(?:mkv|flac|jfif|tiff)'")
 
     def test_pins(self):
         for row in package.LOCK["sources"].values():
@@ -229,8 +253,13 @@ class Distribution(unittest.TestCase):
         for s in ("stop-process","taskkill","rmdir /r","executionpolicy bypass","remove-appxpackage","set-executionpolicy"):
             self.assertNotIn(s,scripts)
         self.assertIn("uninstallstring",scripts)
-        self.assertIn("confirm-defaultswitch",scripts)
         self.assertIn("requestexecutionlevel user",scripts)
+        # Windows alone records the choice of a default app. Wing reads it.
+        choices = [line for line in scripts.splitlines() if "userchoice" in line]
+        self.assertTrue(choices)
+        for line in choices:
+            self.assertNotRegex(line, r"set-item|new-item|remove-item|createsubkey|deletevalue|deletesubkey|setvalue|reg(?:\.exe)? add")
+        self.assertIn("$options.defaults -eq 'auto'",scripts)
 
 class Gate(unittest.TestCase):
     def sample(self):
