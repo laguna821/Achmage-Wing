@@ -12,6 +12,18 @@ function Test-WingSignal([string]$name){
     try{return $e.WaitOne(0)}finally{$e.Dispose()}
   }catch{return $false}
 }
+function New-WingRescueSignal {
+  [Threading.EventWaitHandle]::new($false,'ManualReset',('Local\AchmageWing.Rescue.'+(Get-Scope)))
+}
+function Request-WingRescue {
+  $signal=New-WingRescueSignal
+  try{[void]$signal.Set()}finally{$signal.Dispose()}
+}
+function Assert-WingStartActive {
+  if($wingStartCancel -and $wingStartCancel.WaitOne(0)){
+    throw [OperationCanceledException]::new((Local-Label 'Rescue cancelled Wing startup.|비상 복구로 Wing 시작을 취소했습니다.'))
+  }
+}
 function Stop-WingGuard {
   $state=Join-Path $HomeDir 'session-active.json'
   if(!(Test-Path -LiteralPath $state)){return}
@@ -27,6 +39,7 @@ function Stop-WingGuard {
   throw 'Wing monitor is still stopping. Try again.'
 }
 function Invoke-WingPart($report,[string]$name,[scriptblock]$operation){
+  Assert-WingStartActive
   try{& $operation | Out-Null;$report[$name]='ready'}
   catch{$report[$name]='failed';Write-Warning ($name+' : '+$_.Exception.Message)}
 }
@@ -39,7 +52,7 @@ function Start-WingKeys {
   if(!(Get-WingKeysPid)){
     $worker=Start-Process -FilePath $Aw -ArgumentList '__keys' -WindowStyle Hidden -PassThru
     try{
-      for($i=0;$i -lt 35;$i++){
+      for($i=0;$i -lt 110;$i++){
         if((Test-WingSignal "Keys.Ready.$($worker.Id)") -and !$worker.HasExited){return}
         if($worker.HasExited){break}
         Start-Sleep -Milliseconds 90
@@ -54,7 +67,7 @@ function Get-WingBarPid($c) {
   }
 }
 function Start-WingBar($c,$old) {
-  if(!(Test-Path -LiteralPath $Bar -PathType Leaf)){throw 'Missing Smooth'}
+  if(!(Test-Path -LiteralPath $Bar -PathType Leaf)){throw (Local-Label 'The taskbar (Smooth) is missing.|작업 표시줄(Smooth) 파일이 없습니다.')}
   if($old.Running){Stop-Bar $old.Running}
   if($Action -in 'heal','repair' -and (Own-Process $Bar) -and !(Get-WingBarPid $c)){
     # Only a confirmed missing hook warrants restarting our own bar.
@@ -63,26 +76,32 @@ function Start-WingBar($c,$old) {
   if(!(Own-Process $Bar)){
     try{Start-Process -FilePath $Bar}catch{Restore-Previous $old;throw}
   }
-  for($i=0;$i -lt 40;$i++){
-    Start-Sleep -Milliseconds 150
+  # Right after signing in, everything else competes for the disk. A taskbar that is only slow
+  # must not count as broken: the repair would close it and start over.
+  for($i=0;$i -lt 200;$i++){
+    Start-Sleep -Milliseconds 100
     if(Get-WingBarPid $c){
       if($c.login -eq '1' -and $old.Smooth -and (Get-RunValue 'Smooth') -eq $old.Smooth){Set-RunValue 'Smooth' ''}
       return
     }
+    if($i -ge 20 -and !(Own-Process $Bar)){break}
   }
   if(!(Own-Process $Bar)){Restore-Previous $old}
-  throw 'Smooth or its keyboard handler did not become ready'
+  throw (Local-Label 'The taskbar (Smooth) did not get ready.|작업 표시줄(Smooth)이 준비되지 않았습니다.')
 }
 function Start-WingDesktop($c){
   if(!(Own-Process $Desktop)){
     $same=[Diagnostics.Process]::GetCurrentProcess().SessionId
-    if(@(Get-Process leopardwm -ErrorAction SilentlyContinue | Where-Object {$_.SessionId -eq $same}).Count){throw 'Another LeopardWM is running in this session'}
+    if(@(Get-Process leopardwm -ErrorAction SilentlyContinue | Where-Object {$_.SessionId -eq $same}).Count){throw (Local-Label 'Another LeopardWM is running. Close it and repair Wing.|다른 LeopardWM이 실행 중입니다. 종료한 뒤 Wing을 복구하세요.')}
     Write-WingText $env:WING_PROFILE (Profile-Text $c)
-    & $Lwm run
-    if($LASTEXITCODE -ne 0 -or !(Own-Process $Desktop)){throw 'LeopardWM failed readiness check'}
+    # LeopardWM stays, with every handle that it gets from here. With its output in a pipeline,
+    # this line would end when the user signs out.
+    $launch=Start-Process -FilePath $Lwm -ArgumentList 'run' -WindowStyle Hidden -PassThru
+    try{$up=$launch.WaitForExit(30000) -and $launch.ExitCode -eq 0}finally{$launch.Dispose()}
+    if(!$up -or !(Own-Process $Desktop)){throw (Local-Label 'The window manager (LeopardWM) did not start.|창 관리자(LeopardWM)를 켜지 못했습니다.')}
   }
   $active=(& $Lwm query hotkeys | Out-String)
-  if($LASTEXITCODE -ne 0 -or $active -match '(?m)^\s*Issues:'){throw 'Window manager reported a key conflict or failed to respond'}
+  if($LASTEXITCODE -ne 0 -or $active -match '(?m)^\s*Issues:'){throw (Local-Label 'Another program uses a shortcut of the window manager.|다른 프로그램이 창 관리 단축키를 사용하고 있습니다.')}
   foreach($key in [regex]::Matches((Profile-Text $c),'(?m)^"([^"]+)"\s*=')){
     if($active.IndexOf($key.Groups[1].Value,[StringComparison]::OrdinalIgnoreCase) -lt 0){throw ('Missing window binding '+$key.Groups[1].Value)}
   }
@@ -99,7 +118,7 @@ function Start-WingGuard($c,$report){
   if($Action -eq 'heal'){return}
   $proc=Start-Process -FilePath $Aw -ArgumentList '__guard' -WindowStyle Hidden -PassThru
   try{
-    for($i=0;$i -lt 25;$i++){
+    for($i=0;$i -lt 100;$i++){
       try{$e=[Threading.EventWaitHandle]::OpenExisting('Local\AchmageWing.Guard.Stop.v1');$e.Dispose();return}
       catch [Threading.WaitHandleCannotBeOpenedException]{}
       if($proc.HasExited){break}
@@ -110,6 +129,11 @@ function Start-WingGuard($c,$report){
 }
 function Start-Session($c){
   if(!$c.layout -or $c.scope -ne (Get-Scope)){throw 'Missing Wing profile or wrong account'}
+  # Rescue can run without the configuration lock. Keep its signal alive until this start exits.
+  $wingStartCancel=New-WingRescueSignal
+  try{Start-WingParts $c}finally{$wingStartCancel.Dispose()}
+}
+function Start-WingParts($c){
   if($Action -ne 'heal'){Stop-WingGuard}
   $layout=Get-Layout
   if($layout -ne $c.layout){$c.layout=$layout;Write-Options $c}
@@ -120,7 +144,7 @@ function Start-Session($c){
   if($c.login -eq '1'){
     Invoke-WingPart $report login {
       $run=Get-RunValue 'AchmageWing'
-      if($run -and $run -notin @((Get-WingLoginCommand),('"'+$Aw+'" start'),('"'+$Bar+'" --wing start'))){throw 'Conflicting startup command'}
+      if($run -and !(Test-WingStartup $run)){throw 'Conflicting startup command'}
       if($run -ne (Get-WingLoginCommand)){Set-RunValue 'AchmageWing' (Get-WingLoginCommand)}
     }
   }
@@ -149,6 +173,7 @@ function Start-Session($c){
       }
     }
   }
+  Assert-WingStartActive
   Save-WingReport $report
 }
 function Save-WingReport($report){

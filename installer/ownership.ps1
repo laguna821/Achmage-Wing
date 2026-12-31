@@ -1,5 +1,8 @@
 # The Windows account chooses default apps. Only registrations owned by this install are reversible here.
 $PathReceipt=Join-Path $HomeDir 'path-owner.json'
+# New-Item goes through every neighbour of a missing key, and fails when another program deletes one
+# of them at that moment.
+function New-WingKey([string]$path){[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($path.Substring(6)).Dispose()}
 function Get-UserPath {
   $key=Get-Item -LiteralPath 'HKCU:\Environment' -ErrorAction SilentlyContinue
   if($key){return $key.GetValue('Path',$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)}
@@ -8,7 +11,7 @@ function Set-UserPath($value){
   if($null -eq $value){
     Remove-ItemProperty -LiteralPath 'HKCU:\Environment' -Name Path -ErrorAction Stop
   }else{
-    if(!(Test-Path -LiteralPath 'HKCU:\Environment')){[void](New-Item -Path 'HKCU:\Environment')}
+    New-WingKey 'HKCU:\Environment'
     $key=Get-Item -LiteralPath 'HKCU:\Environment'
     $kind=if($key.GetValueNames() -contains 'Path'){$key.GetValueKind('Path').ToString()}else{'ExpandString'}
     [void](New-ItemProperty -LiteralPath 'HKCU:\Environment' -Name Path -Value $value -PropertyType $kind -Force)
@@ -87,6 +90,7 @@ function Apply-Choices($c,[switch]$AutoDefaults) {
     $cause=$_
     if(Test-Path -LiteralPath $OriginalFile){Stop-Session $false $true}
     Unregister-Apps $previous
+    if($cause.Exception -is [OperationCanceledException]){$restart=$false}
     if($saved){
       Write-WingText $SettingsFile $saved
       if($previous.associations -eq '1'){Register-Apps $previous}

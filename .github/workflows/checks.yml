@@ -2,8 +2,8 @@ name: Wing checks
 on:
   push:
     branches: [main]
+  # Without a filter: also for a change that builds on another open one.
   pull_request:
-    branches: [main]
 permissions:
   contents: read
 jobs:
@@ -19,17 +19,8 @@ jobs:
           cargo +stable fetch --locked
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           cargo +stable test --locked --offline
-      - name: Isolated restore tests
-        shell: pwsh
-        run: |
-          ./tests/rollback.ps1
-          ./tests/session.ps1
-          ./tests/folder-rollback.ps1
-          ./tests/default-apps.ps1
-          ./tests/vicinae.ps1
-          ./tests/diet.ps1
-          ./tests/power.ps1
-          ./tests/maintenance.ps1
-          ./tests/task-manager.ps1
+      # Wing runs on Windows PowerShell 5.1. A pass on PowerShell 7 alone has hidden broken setups.
+      - name: Setup, session and restore scripts on Windows PowerShell 5.1 and PowerShell 7
+        run: python -B tests/shell.py
       - name: Check package and release rules
         run: python -B -m unittest discover -s tests

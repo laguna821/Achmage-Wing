@@ -102,13 +102,15 @@ function Profile-Text($c){
 function Read-Original {
   if(Test-Path -LiteralPath $OriginalFile){return ([IO.File]::ReadAllText($OriginalFile)|ConvertFrom-Json)}
 }
+# Our own entries under Run, from this version and from earlier ones.
+function Test-WingStartup([string]$command){$command -in @((Get-WingLoginCommand),('"'+$Aw+'" start'),('"'+$Bar+'" --wing start'))}
 function Save-Original {
   if(Test-Path -LiteralPath $OriginalFile){return}
   $old=@(Get-Process -Name smooth -ErrorAction SilentlyContinue | Where-Object {$_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId -and $_.Path -and $_.Path -ne $Bar} | Select-Object -ExpandProperty Path -Unique)
-  if($old.Count -gt 1){throw 'Multiple Smooth installations are running. Close duplicates first.'}
-  $run=Get-RunValue 'AchmageWing'
-  if($run -and $run -notin @((Get-WingLoginCommand),('"'+$Aw+'" start'),('"'+$Bar+'" --wing start'))){throw 'An existing Wing registration has no matching recovery file.'}
-  $before=@{Smooth=(Get-RunValue 'Smooth');Running=($old|Select-Object -First 1);Created=(Get-Date).ToUniversalTime().ToString('o')}
+  if($old.Count -gt 1){throw (Local-Label 'More than one Smooth is running. Close them and try again.|Smooth가 여러 개 실행 중입니다. 종료한 뒤 다시 시도하세요.')}
+  $entry=Get-RunValue 'AchmageWing'
+  if($entry -and !(Test-WingStartup $entry)){throw 'An existing Wing registration has no matching recovery file.'}
+  $before=@{Smooth=(Get-RunValue 'Smooth');Running=$old[0];Created=(Get-Date).ToUniversalTime().ToString('o')}
   Write-WingText $OriginalFile ($before|ConvertTo-Json -Compress)
   if(!(Test-Path $env:SMOOTH_HOME)){
     [void][IO.Directory]::CreateDirectory($env:SMOOTH_HOME)
@@ -127,7 +129,7 @@ function Stop-Bar([string]$File){
     Start-Process -FilePath $File -ArgumentList '--quit' -Wait
   }finally{$env:SMOOTH_HOME=$homeBefore}
   for($i=0;$i -lt 60 -and (Own-Process $File);$i++){Start-Sleep -Milliseconds 100}
-  if(Own-Process $File){throw 'Smooth is still running. No forced stop attempted.'}
+  if(Own-Process $File){throw (Local-Label 'The taskbar (Smooth) is still running. Try again.|작업 표시줄(Smooth)이 아직 실행 중입니다. 다시 시도하세요.')}
 }
 function Restore-Previous($old){
   if(!$old){return}
@@ -137,34 +139,56 @@ function Restore-Previous($old){
     try{$env:SMOOTH_HOME=$null;Start-Process -FilePath $old.Running}finally{$env:SMOOTH_HOME=$save}
   }
 }
+# Switching off puts many parts back, each on its own. A record that cannot be read must not keep
+# the taskbar, the windows or the other settings from coming back. What failed is reported at the
+# end, and its record stays for the next try. Only an upgrade stops at the first failure.
 function Stop-Session([bool]$Rescue,[bool]$Restore){
-  Stop-WingGuard
-  $old=Read-Original
-  if($Restore -or $Rescue){
-    Restore-WingMaintenance
-    Sync-WingShellRoutes $false
-    Undo-WingFolders
-    Sync-WingVicinae @{}
+  if($Rescue){Request-WingRescue}
+  $failed=New-Object Collections.ArrayList
+  $part={param([scriptblock]$work)
+    if(!$Rescue -and !$Restore){. $work;return}
+    try{. $work}catch{[void]$failed.Add($_.Exception.Message)}
   }
-  if((Get-RunValue 'AchmageWing') -in @((Get-WingLoginCommand),('"'+$Aw+'" start'),('"'+$Bar+'" --wing start'))){Set-RunValue 'AchmageWing' ''}
-  if((Test-Path -LiteralPath $SettingsFile) -and (Test-Path -LiteralPath $Aw)){
-    & $Aw __stopkeys
-    if($LASTEXITCODE -ne 0){throw 'Unable to release Wing shortcuts'}
+  & $part {Stop-WingGuard}
+  $known=Test-Path -LiteralPath $OriginalFile
+  $old=& $part {Read-Original}
+  & $part {if(Test-WingStartup (Get-RunValue 'AchmageWing')){Set-RunValue 'AchmageWing' ''}}
+  & $part {
+    if((Test-Path -LiteralPath $SettingsFile) -and (Test-Path -LiteralPath $Aw)){
+      & $Aw __stopkeys
+      if($LASTEXITCODE -ne 0){throw (Local-Label 'The Wing shortcuts are still on. Try again.|Wing 단축키가 아직 켜져 있습니다. 다시 시도하세요.')}
+    }
   }
-  if(Own-Process $Desktop){
-    if($Rescue){& $Lwm panic-revert}
-    & $Lwm stop
+  & $part {
+    if(Own-Process $Desktop){
+      if($Rescue){& $Lwm panic-revert}
+      & $Lwm stop
+    }
+    if($Rescue -and (Test-Path -LiteralPath $Lwm) -and $known){& $Lwm emergency-uncloak}
   }
-  if($Rescue -and (Test-Path -LiteralPath $Lwm) -and $old){& $Lwm emergency-uncloak}
-  Stop-Bar $Bar
-  Wait-WingExit
-  if($Rescue -and $old){
-    if($old.Running){Stop-Bar $old.Running}
-    if(Test-Path -LiteralPath $Bar){Start-Process -FilePath $Bar -ArgumentList '--restore' -Wait}
-  }elseif($Restore){Restore-Previous $old}
-  if($Restore -and !$Rescue -and $old){
-    [IO.File]::Delete($OriginalFile)
+  if($Rescue){
+    & $part {Stop-Bar $Bar;Wait-WingExit}
+    if($known){
+      & $part {if($old.Running){Stop-Bar $old.Running}}
+      & $part {if(Test-Path -LiteralPath $Bar){Start-Process -FilePath $Bar -ArgumentList '--restore' -Wait}}
+    }
+  }else{
+    & $part {
+      Stop-Bar $Bar
+      Wait-WingExit
+      if($Restore){Restore-Previous $old}
+    }
   }
+  if($Rescue -or $Restore){
+    & $part {Sync-WingVicinae @{}}
+    & $part {Undo-WingFolders}
+    & $part {Sync-WingShellRoutes $false}
+    & $part {Restore-WingMaintenance}
+    $report=Join-Path $HomeDir 'session-report.json'
+    if([IO.File]::Exists($report)){[IO.File]::Delete($report)}
+  }
+  if($failed.Count){throw ($failed -join [Environment]::NewLine)}
+  if($Restore -and !$Rescue -and $old){[IO.File]::Delete($OriginalFile)}
 }
 function Write-Options($c){
   $c.scope=Get-Scope
@@ -277,8 +301,11 @@ Use-Environment $cfg
 $mutex=$null
 if($Action -notin 'status','doctor','features','defaults','dashboard','check'){
   $mutex=[Threading.Mutex]::new($false,('Local\AchmageWing.Config.'+(Get-Scope)))
-  try{$owned=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
-  if(!$owned){$mutex.Dispose();throw 'Another Wing configuration change is in progress.'}
+  # The emergency way back works even while a setup hangs.
+  $wait=if($Action -eq 'rescue'){3000}else{0}
+  try{$owned=$mutex.WaitOne($wait)}catch [Threading.AbandonedMutexException]{$owned=$true}
+  if(!$owned){$mutex.Dispose();$mutex=$null}
+  if(!$owned -and $Action -ne 'rescue'){throw (Local-Label 'Another Wing setup is still running. Try again when it ends.|다른 Wing 설정 작업이 진행 중입니다. 끝난 뒤 다시 시도하세요.')}
 }
 try{
 switch($Action){

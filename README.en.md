@@ -38,7 +38,7 @@ Wing 1.5.0 combines the selected Argus and maintenance setup in one administrato
 
 The desktop installer targets the current user. It leaves Windows and the system shell in place. The optional setup step uses the visible Windows Default apps settings. Close documents and finish recording before removing Wing from **Settings → Apps → Installed apps**. If a file type still points to Wing, choose a replacement in Windows first. Removal checks ownership, restores startup and the previous taskbar, clears its index and removes listed files. Personal documents and some app preferences remain.
 
-See [build commands](README.md#소스-빌드). A short path, x64 MSVC toolchain, Windows SDK with fxc, Rustup, Git, PowerShell 7, Python 3.11+ and Unicode NSIS 3 are required. No production release is created by building this source.
+See [build commands](README.md#소스-빌드). A short path, x64 MSVC toolchain, Windows SDK with fxc, Rustup, Git, Python 3.11+ and Unicode NSIS 3 are required. `python -B tests/shell.py` checks the setup scripts on Windows PowerShell 5.1, which runs them on a user's PC, and again on PowerShell 7 if present. No production release is created by building this source.
 
 ## Memory profiles
 

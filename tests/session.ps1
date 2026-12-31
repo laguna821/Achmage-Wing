@@ -9,6 +9,25 @@ function Assert-Session($condition,$message){
   if(!$condition){throw $message}
   $script:cases++
 }
+# LeopardWM stays in the background and keeps every handle that it inherits. Waiting for the end of
+# its output would mean waiting for the user to sign out. The stand-in starts such a program, too.
+& {
+  $Lwm=Join-Path $HomeDir 'lwm.cmd'
+  $marker=Join-Path $HomeDir 'running'
+  $env:WING_PROFILE=Join-Path $HomeDir 'profile.toml'
+  Write-WingText $Lwm "@echo off`r`nif `"%1`"==`"run`" (`r`necho 1 >`"%~dp0running`"`r`nstart `"`" /d `"%SystemRoot%`" /b `"%SystemRoot%\System32\ping.exe`" -n 13 127.0.0.1`r`nexit /b 0`r`n)`r`necho Win+F`r`n"
+  function Own-Process($path){[IO.File]::Exists($marker)}
+  function Profile-Text($c){"`"Win+F`" = `"toggle_fullscreen`"`n"}
+  function Get-Process {}
+  function Write-Warning($text){$script:said=$text}
+  $report=@{};$watch=[Diagnostics.Stopwatch]::StartNew()
+  Invoke-WingPart $report wm {Start-WingDesktop @{}}
+  $seconds=$watch.Elapsed.TotalSeconds
+  foreach($file in $Lwm,$marker,$env:WING_PROFILE){[IO.File]::Delete($file)}
+  $env:WING_PROFILE=$null
+  Assert-Session ($report.wm -eq 'ready') "the window manager did not start: $script:said"
+  Assert-Session ($seconds -lt 8) ("setup waits for the window manager to end: {0:N1} s" -f $seconds)
+}
 function Get-Scope {'wing-fixture'}
 function Get-Layout {'single'}
 function Get-RunValue($key){$script:run}
@@ -71,6 +90,25 @@ try{
   Invoke-WingHeal
   Assert-Session ($null -eq $script:SessionResult) 'monitor restarted after explicit stop'
   $Action='start'
+  & {
+    $scope='wing-rescue-'+[guid]::NewGuid().ToString('N')
+    function Get-Scope {$scope}
+    $options=$cfg.Clone()
+    $options.scope=$scope
+    $script:afterRescue=@()
+    $interrupt=$true
+    function Start-WingDesktop($c){if($interrupt){Request-WingRescue}}
+    function Start-WingBar($c,$old){$script:afterRescue+='bar'}
+    function Start-WingKeys {$script:afterRescue+='keys'}
+    function Start-WingGuard($c,$report){$script:afterRescue+='monitor'}
+    function Set-WingFolders($c){$script:afterRescue+='folders'}
+    $cancelled=$false
+    try{Start-Session $options}catch [OperationCanceledException]{$cancelled=$true}
+    Assert-Session ($cancelled -and !$script:afterRescue.Count) ('startup continued after rescue: '+($script:afterRescue -join ', '))
+    $interrupt=$false
+    Start-Session $options
+    Assert-Session ($script:afterRescue -contains 'keys') 'rescue blocked a later start'
+  }
   $cfg.scope='another-user'
   $blocked=$false
   try{Start-Session $cfg}catch{$blocked=$true}
