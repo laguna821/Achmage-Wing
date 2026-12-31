@@ -196,12 +196,12 @@ Wing은 현재 사용자에게 설치합니다. 작업 관리자 연결과 검�
 
 ## 소스 빌드
 
-Windows 11 x64, MSVC C++ Build Tools, Windows SDK와 fxc, Git, Rustup, Python 3.11 이상, PowerShell 7, Unicode NSIS 3가 필요합니다. NSIS가 PATH에 없으면 `MAKENSIS`에 전체 경로를 지정합니다. 경로 길이 제한이 있는 도구를 위해 짧은 작업 폴더를 권장합니다.
+Windows 11 x64, MSVC C++ Build Tools, Windows SDK와 fxc, Git, Rustup, Python 3.11 이상, Unicode NSIS 3가 필요합니다. NSIS가 PATH에 없으면 `MAKENSIS`에 전체 경로를 지정합니다. 경로 길이 제한이 있는 도구를 위해 짧은 작업 폴더를 권장합니다.
 
 ```powershell
 rustup toolchain install 1.100.0-x86_64-pc-windows-msvc --profile minimal
 cargo test --locked
-pwsh -NoProfile -File tests/rollback.ps1
+python -B tests/shell.py
 python -B -m unittest discover -s tests
 python scripts/package.py check-installer
 python scripts/package.py build
@@ -209,3 +209,5 @@ python scripts/package.py source
 ```
 
 `build`는 고정된 원본과 패치를 검증하고 구성 요소를 빌드해 `out`에 설치 파일과 SHA-256을 만듭니다. `source`는 깨끗한 체크아웃에서 해당 소스 묶음을 만듭니다. 빌드 명령은 설치·게시를 수행하지 않습니다. `check-installer`는 임시 입력으로 설치 스크립트의 컴파일만 시험합니다.
+
+설치 스크립트는 사용자 PC에서 Windows PowerShell 5.1로 실행됩니다. `tests/shell.py`는 배포할 때와 같은 형태의 사본을 5.1에서 시험하고, PowerShell 7이 있으면 거기서도 한 번 더 시험합니다.

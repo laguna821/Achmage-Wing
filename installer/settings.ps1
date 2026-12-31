@@ -59,9 +59,9 @@ function Sync-WingTextClass($options){
       if((Get-Choice $ext) -eq 'WinRustText'){return}
     }
     if(!(Test-Path -LiteralPath (Join-Path $Root 'launchers\Wing Notepad.exe') -PathType Leaf)){return}
-    [void](New-Item -Path $path -ErrorAction Stop)
+    New-WingKey $path
     [void](New-ItemProperty -LiteralPath $path -Name 'AchmageWingOwner' -Value $command)
-    [void](New-Item -Path "$path\shell\open\command" -Force)
+    New-WingKey "$path\shell\open\command"
     Set-Item -LiteralPath "$path\shell\open\command" -Value $command
     return
   }
@@ -107,7 +107,7 @@ function Register-Apps($c){
     $title=Get-WingAppTitle $tool
     $icon=if($tool -eq 'ieum'){"$IeumExe,0"}elseif($tool -eq 'photo'){"$Root\apps\photoview.exe,0"}else{"$Root\apps\wintools.exe,0"}
     foreach($key in "$classes\shell\open\command","$classes\Application","$classes\DefaultIcon","HKCU:\$cap\FileAssociations"){
-      if(!(Test-Path -LiteralPath $key)){[void](New-Item -Path $key -Force)}
+      New-WingKey $key
     }
     Set-Item -LiteralPath "$classes\shell\open\command" -Value (Get-WingOpenCommand $tool)
     Set-Item -LiteralPath "$classes\DefaultIcon" -Value $icon
@@ -122,8 +122,8 @@ function Register-Apps($c){
       [void](New-ItemProperty -LiteralPath "HKCU:\$cap\FileAssociations" -Name $ext -Value $typeId -Force)
       Set-WingOpenWith $ext $id (Test-WingOfferHandler $tool $ext $typeId)
     }
-    if(!(Test-Path 'HKCU:\Software\RegisteredApplications')){[void](New-Item -Path 'HKCU:\Software\RegisteredApplications')}
     $registered='HKCU:\Software\RegisteredApplications'
+    New-WingKey $registered
     [void](New-ItemProperty -LiteralPath $registered -Name $title -Value $cap -Force)
     if((Get-Item $registered).GetValue($id) -eq $cap){Remove-ItemProperty -LiteralPath $registered -Name $id}
   }

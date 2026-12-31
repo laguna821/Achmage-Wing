@@ -16,10 +16,9 @@ try{
   Write-WingText "$Root\launchers\Wing Files.exe" 'fixture'
   Write-WingText "$Root\files\rustyfiles.exe" 'fixture'
   $shell="$testKey\Directory\shell"
-  [void](New-Item -Path $shell -Force)
-  [void](New-Item -Path "$shell\other" -Force)
+  New-WingKey "$shell\other"
   $drive="$testKey\Drive\shell"
-  [void](New-Item -Path $drive -Force)
+  New-WingKey $drive
   Set-Item -LiteralPath $drive -Value 'none'
   Set-WingFolders $enabled
   Set-WingFolders $enabled
@@ -55,6 +54,26 @@ try{
   Write-WingText "$HomeDir\folder-owner.json" ($record -replace '"before":null','"before":{}')
   Undo-WingFolders
   Assert-State (!(Test-Path $drive) -and !(Test-Path "$testKey\Directory") -and !(Test-Path "$HomeDir\folder-owner.json")) 'record from 1.4.0 or 1.5.0 undone'
+  # Other programs delete keys next to ours while setup runs.
+  foreach($i in 1..200){New-WingKey "$testKey\app$i"}
+  $other=[PowerShell]::Create()
+  [void]$other.AddScript({
+    param($name,$end)
+    $user=[Microsoft.Win32.Registry]::CurrentUser
+    while([DateTime]::UtcNow -lt $end){
+      foreach($i in 1..40){$user.CreateSubKey("$name\new$i").Dispose()}
+      foreach($i in 1..40){$user.DeleteSubKey("$name\new$i",$false)}
+    }
+  }).AddArgument($testKey.Substring(6)).AddArgument([DateTime]::UtcNow.AddSeconds(60))
+  $null=$other.BeginInvoke()
+  try{
+    foreach($i in 1..8){
+      Set-WingFolders $enabled
+      if((Get-Item $drive).GetValue('') -cne 'open'){throw 'no folder route'}
+      Undo-WingFolders
+    }
+  }finally{$other.Stop();$other.Dispose()}
+  Assert-State (!(Test-Path $drive)) 'folder route added while other keys go away'
 }finally{
   if($testKey -cmatch '^HKCU:\\Software\\AchmageWingTest-[0-9a-f]{32}$' -and (Test-Path -LiteralPath $testKey)){Remove-Item -LiteralPath $testKey -Recurse -Confirm:$false}
   foreach($f in $Bar,"$Root\launchers\Wing Files.exe","$Root\files\rustyfiles.exe","$HomeDir\folder-owner.json"){if(Test-Path -LiteralPath $f){[IO.File]::Delete($f)}}

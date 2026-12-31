@@ -191,7 +191,7 @@ function Repair-WingFolders($receipt){
       $machine=Get-Item -LiteralPath "HKLM:\Software\Classes\$($row.class)\shell\open\command" -ErrorAction SilentlyContinue
       if($machine -and $machine.GetValue('')){$conflict=$true;continue}
     }
-    if(!$cmd){[void](New-Item -Path $path -Force)}
+    if(!$cmd){New-WingKey $path}
     if(!$cmd -or $cmd.GetValue('') -cne $current){Set-Item -LiteralPath $path -Value $current;$changed=$true}
     if(!$verb -or $verb.GetValue('') -cne 'open'){Set-Item -LiteralPath $shell -Value 'open';$changed=$true}
   }
@@ -209,7 +209,7 @@ function Set-WingFolders($c) {
   foreach($cls in 'Directory','Drive'){
     $path="$base\$cls\shell"
     $key=Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
-    $before=if($key){$key.GetValue('',$null)}
+    $before=if($key){$key.GetValue('',$null)}else{$null}
     if($before -and $before -notin 'none','open'){continue}
     if(Test-Path -LiteralPath "$path\open"){continue}
     $machine=Get-Item -LiteralPath "HKLM:\Software\Classes\$cls\shell" -ErrorAction SilentlyContinue
@@ -222,7 +222,7 @@ function Set-WingFolders($c) {
   try{
     foreach($row in $owned){
       $path="$base\$($row.class)\shell"
-      [void](New-Item -Path "$path\open\command" -Force)
+      New-WingKey "$path\open\command"
       Set-Item -LiteralPath "$path\open\command" -Value $command
       Set-Item -LiteralPath $path -Value 'open'
     }
@@ -236,7 +236,8 @@ function Undo-WingFolders {
   if($saved.command -cnotin @((Get-FolderCommand),(Get-OldFolderCommand))){throw 'Unrecognized folder owner receipt'}
   $base=Get-FolderBase
   foreach($row in $saved.entries){
-    if($row.class -cnotin 'Directory','Drive' -or ($row.before -and $row.before -notin 'none','open')){throw 'Invalid folder receipt'}
+    # 1.4.0 and 1.5.0 saved {} for a value that did not exist. As text it is empty.
+    if($row.class -cnotin 'Directory','Drive' -or [string]$row.before -notin '','none','open'){throw 'Invalid folder receipt'}
     $path="$base\$($row.class)\shell"
     $cmd=Get-Item -LiteralPath "$path\open\command" -ErrorAction SilentlyContinue
     if(!$cmd -or $cmd.GetValue('') -cne $saved.command){continue}
