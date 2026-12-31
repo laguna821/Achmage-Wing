@@ -174,16 +174,27 @@ Initialize-WingDefaultAutomation
   Add-Type -AssemblyName System.Windows.Forms
   $picker=[Windows.Forms.Form]::new();$handle=$picker.Handle
   function Start-Sleep {[Windows.Forms.Application]::DoEvents()}
-  function Get-WingForegroundHost($process,$class){if(!$picker.IsDisposed){$handle}}
+  $script:reads=0;$script:switchWindow=$false
+  function Get-WingForegroundHost($process,$class){
+    if(!$picker.IsDisposed){
+      $script:reads++
+      if($script:switchWindow -and $script:reads -gt 1){[IntPtr]42}else{$handle}
+    }
+  }
   function Get-WingPicker {if(!$picker.IsDisposed){'chooser'}}
   function Get-WingControl($parent,$id){[pscustomobject]@{Current=[pscustomobject]@{Name=$caption}}}
   function Get-WingSettingsPage {if($picker.IsDisposed -and $settings){'page'}}
   function Get-WingExtensionEntry($page){$page}
   $settings=$true
   $caption='.mp3 파일의 기본 앱 선택'
-  Assert-Default (!(Reset-WingDefaultPage '.mp4') -and !$picker.IsDisposed) 'a chooser for another type stays open'
+  Assert-Default (!(Reset-WingDefaultPage '.mp4' $handle) -and !$picker.IsDisposed) 'a chooser for another type stays open'
   $caption='.mp4 파일의 기본 앱 선택'
-  Assert-Default ((Reset-WingDefaultPage '.mp4') -and $picker.IsDisposed) 'the chooser of the failed type closes'
+  Assert-Default (!(Reset-WingDefaultPage '.mp4' $null) -and !$picker.IsDisposed) 'no chooser opened by Wing, no close'
+  Assert-Default (!(Reset-WingDefaultPage '.mp4' ([IntPtr]42)) -and !$picker.IsDisposed) 'another chooser with the same title stays open'
+  $script:reads=0;$script:switchWindow=$true
+  Assert-Default (!(Reset-WingDefaultPage '.mp4' $handle) -and !$picker.IsDisposed) 'focus changed while the caption was checked'
+  $script:switchWindow=$false
+  Assert-Default ((Reset-WingDefaultPage '.mp4' $handle) -and $picker.IsDisposed) 'the chooser of the failed type closes'
   $settings=$false
   Assert-Default (!(Reset-WingDefaultPage '.mp4')) 'something else in front ends it'
 }

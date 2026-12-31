@@ -86,8 +86,7 @@ function Get-WingForegroundHost([string]$processName,[string]$windowClass) {
   if($process.Path -ne $winPath){return}
   $top
 }
-function Get-WingPicker {
-  $top=Get-WingForegroundHost 'OpenWith' 'Open With'
+function Get-WingPicker($top) {
   if(!$top){return}
   foreach($k in [WingSettingsHost]::Children($top)){
     if([WingSettingsHost]::ClassName($k) -ne 'Windows.UI.Input.InputSite.WindowClass'){continue}
@@ -99,9 +98,10 @@ function Get-WingPicker {
     if((Get-WingControl $surface 'OpenWith_GroupedAppList')){return $surface}
   }
 }
-function Set-WingPickerSelection([string]$ext,[string]$title){
+function Set-WingPickerSelection([string]$ext,[string]$title,$opened){
   $top=Get-WingForegroundHost 'OpenWith' 'Open With'
-  $surface=Get-WingPicker
+  if(!$opened -or $top -ne $opened){throw "Windows chooser changed ($ext)"}
+  $surface=Get-WingPicker $top
   if(!$surface){throw "Windows chooser not in front ($ext)"}
   $caption=(Get-WingControl $surface 'HeaderTextBlock').Current.Name
   if(!(Test-WingPickerCaption $caption $ext)){throw "Wrong chooser ($ext): $caption"}
@@ -111,6 +111,7 @@ function Set-WingPickerSelection([string]$ext,[string]$title){
   $item=$items[0]
   if($item.Current.IsOffscreen){$item.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView();Start-Sleep -Milliseconds 120}
   $selected=$item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+  if($top -ne (Get-WingForegroundHost 'OpenWith' 'Open With')){throw "Windows chooser lost focus ($ext)"}
   $selected.Select()
   Start-Sleep -Milliseconds 140
   $button=Get-WingControl $surface 'OpenWith_SingleButton'
@@ -138,8 +139,9 @@ function Invoke-WingChooserButton($button){
   $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   for($i=0;$i -lt 32;$i++){
     Start-Sleep -Milliseconds 100
-    $pick=Get-WingPicker
-    if($pick -and (Get-WingControl $pick 'OpenWith_SingleButton')){Start-Sleep -Milliseconds 160;return}
+    $top=Get-WingForegroundHost 'OpenWith' 'Open With'
+    $pick=Get-WingPicker $top
+    if($pick -and (Get-WingControl $pick 'OpenWith_SingleButton')){Start-Sleep -Milliseconds 160;return $top}
   }
   throw 'Windows did not display a default app chooser'
 }
@@ -190,13 +192,20 @@ function Open-WingDefaultPage {
 
 # After a type that failed: closes the chooser of that type and waits for the list of types. If
 # anything else is in front, the user has gone on, and nothing here may click any more.
-function Reset-WingDefaultPage([string]$ext){
+function Reset-WingDefaultPage([string]$ext,$opened){
+  $closing=$false
   for($i=0;$i -lt 20;$i++){
     try{
       $top=Get-WingForegroundHost 'OpenWith' 'Open With'
-      $surface=if($top){Get-WingPicker}
-      if($surface){
-        if(Test-WingPickerCaption (Get-WingControl $surface 'HeaderTextBlock').Current.Name $ext){[WingSettingsHost]::Close($top)}
+      if($top){
+        if(!$opened -or $opened -ne $top){return $false}
+        if(!$closing){
+          $surface=Get-WingPicker $top
+          if(!$surface -or !(Test-WingPickerCaption (Get-WingControl $surface 'HeaderTextBlock').Current.Name $ext)){return $false}
+          if($top -ne (Get-WingForegroundHost 'OpenWith' 'Open With')){return $false}
+          [WingSettingsHost]::Close($top)
+          $closing=$true
+        }
       }elseif(Get-WingExtensionEntry (Get-WingSettingsPage)){return $true}
     }catch [System.Windows.Automation.ElementNotAvailableException]{}
     Start-Sleep -Milliseconds 100
@@ -287,14 +296,15 @@ function Set-WingDefaults($entries){
       if($method -eq 'settings'){
         # Settings acts on the window in front, and every step checks its target first. A type that
         # fails says nothing about the next one. Without Settings in front, this stops.
+        $opened=$null
         try{
           $title=Get-WingEntryTitle $entry
-          Open-WingSearchedType $ext
-          Set-WingPickerSelection $ext $title
+          $opened=Open-WingSearchedType $ext
+          Set-WingPickerSelection $ext $title $opened
           Confirm-WingSelection $entry
         }catch{
           $missed+="$ext ($($_.Exception.Message))"
-          if(Reset-WingDefaultPage $ext){continue}
+          if(Reset-WingDefaultPage $ext $opened){continue}
           break
         }
       }else{
