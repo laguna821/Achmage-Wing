@@ -147,6 +147,25 @@ try{
   Invoke-WingHeal
   Assert-Session ($null -eq $script:SessionResult) 'monitor restarted after explicit stop'
   $Action='start'
+  & {
+    $scope='wing-rescue-'+[guid]::NewGuid().ToString('N')
+    function Get-Scope {$scope}
+    $options=$cfg.Clone()
+    $options.scope=$scope
+    $script:afterRescue=@()
+    $interrupt=$true
+    function Start-WingDesktop($c){if($interrupt){Request-WingRescue}}
+    function Start-WingBar($c,$old){$script:afterRescue+='bar'}
+    function Start-WingKeys {$script:afterRescue+='keys'}
+    function Start-WingGuard($c,$report){$script:afterRescue+='monitor'}
+    function Set-WingFolders($c){$script:afterRescue+='folders'}
+    $cancelled=$false
+    try{Start-Session $options}catch [OperationCanceledException]{$cancelled=$true}
+    Assert-Session ($cancelled -and !$script:afterRescue.Count) ('startup continued after rescue: '+($script:afterRescue -join ', '))
+    $interrupt=$false
+    Start-Session $options
+    Assert-Session ($script:afterRescue -contains 'keys') 'rescue blocked a later start'
+  }
   $cfg.scope='another-user'
   $blocked=$false
   try{Start-Session $cfg}catch{$blocked=$true}

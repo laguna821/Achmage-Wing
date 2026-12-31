@@ -130,6 +130,7 @@ function Apply-Choices($c) {
     # The way back goes on, and the user sees why setup failed, not why the way back was incomplete.
     if(Test-Path -LiteralPath $OriginalFile){try{Stop-Session $false $true}catch{Write-WingStep $_.Exception.Message}}
     Unregister-Apps $previous
+    if($cause.Exception -is [OperationCanceledException]){$restart=$false}
     if($saved){
       Write-WingText $SettingsFile $saved
       if($previous.associations -eq '1'){Register-Apps $previous}

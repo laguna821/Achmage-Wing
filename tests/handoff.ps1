@@ -29,14 +29,34 @@ Assert-Case (!(Test-WingArrived $folder (Reply "ready`nC:\Other"))) 'other folde
 Assert-Case (!(Test-WingArrived $folder (Reply 'ready'))) 'no answer yet'
 Assert-Case (Test-WingArrived $file (Reply "ready`nC:\Data`nC:\Data\a.txt")) 'file selected'
 Assert-Case (!(Test-WingArrived $file (Reply "ready`nC:\Data"))) 'file not selected yet'
-# With the option to reuse the open window, Home and This PC only bring it to the front.
+# Reusing a window does not prove it shows the requested place.
 foreach($place in 'shell:HomeFolder','shell:MyComputerFolder'){
   $request=[pscustomobject]@{dir=$place;target=$place}
   Assert-Case (Test-WingArrived $request (Reply "ready`n$place")) "$place arrived"
-  Assert-Case (Test-WingArrived $request (Reply "ready`nC:\Data")) "$place in the reused window"
+  Assert-Case (!(Test-WingArrived $request (Reply "ready`nC:\Data"))) "$place must not close for a different folder"
   Assert-Case (!(Test-WingArrived $request (Reply 'ready'))) "$place without an answer"
 }
 $request=[pscustomobject]@{dir='shell:RecycleBinFolder';target='shell:RecycleBinFolder'}
 Assert-Case (Test-WingArrived $request (Reply "ready`nshell:RecycleBinFolder")) 'Recycle Bin arrived'
 Assert-Case (!(Test-WingArrived $request (Reply "ready`nC:\Data"))) 'Recycle Bin needs its own page'
+Assert-Case (!(Test-WingArrived $folder (Reply "building`nC:\Data"))) 'an unconfirmed reply cannot close Explorer'
+& {
+  $dir=$env:SystemRoot
+  $doc=[pscustomobject]@{Folder=@{Self=@{Path=$dir}}}
+  $doc | Add-Member ScriptMethod SelectedItems { @{Count=0} }
+  $win=[pscustomobject]@{Busy=$false;Document=$doc;Closed=$false}
+  $win | Add-Member ScriptMethod Quit {$this.Closed=$true}
+  $before=[pscustomobject]@{dir=$dir;target=$dir;win=$win}
+  function Test-WingWindowPair($expectedWindow){$safe -and $expectedWindow -eq $front}
+  foreach($safe in $false,$true){
+    foreach($front in 22,33){
+      $win.Closed=$false
+      Complete-WingHandoff $before 22
+      Assert-Case ($win.Closed -eq ($safe -and $front -eq 22)) 'recheck tabs and foreground after the reply'
+    }
+  }
+  $front=22;$win.Busy=$true;$win.Closed=$false
+  Complete-WingHandoff $before 22
+  Assert-Case (!$win.Closed) 'leave a navigating Explorer open'
+}
 'Passed folder handoff decisions'

@@ -237,8 +237,13 @@ function Select-WingChooserApp([string]$ext,[string]$title,[int]$try){
 function Test-WingDefault($entry){
   if($entry.Expected){return (Get-WingEffectiveApp $entry.Extension) -ieq $entry.Expected}
   $now=Get-WingEffectiveId $entry.Extension
-  # Windows may note the same app under another program id.
-  $now -ieq $entry.Id -or ($now -and (Get-WingAppName $now) -and (Get-WingAppName $now) -eq (Get-WingAppName $entry.Id))
+  if($now -and $now -ieq $entry.Id){return $true}
+  if(!$now -or !$entry.Id){return $false}
+  # Two installs can share a display name. Accept an alias only for the same program.
+  $name=Get-WingAppName $now
+  if(!$name -or $name -ine (Get-WingAppName $entry.Id)){return $false}
+  $exe=Get-WingAssociation $now 2
+  $exe -and $exe -ieq (Get-WingAssociation $entry.Id 2)
 }
 function Get-WingEntryTitle($entry){
   $ext=$entry.Extension
@@ -319,9 +324,13 @@ function Test-WingAutoDefaults($options){
 # the user stays, and a type that cannot be set never fails the installation.
 function Connect-WingDefaults($options){
   $before=Read-WingReceipt $TypeReceipt
+  $made=Read-WingReceipt $ChoiceReceipt
   $todo=@(Get-WingDefaultPlan $options|Where-Object {
     $now=Get-Choice $_.Extension
-    (!$now -or $now -eq $before[$_.Extension] -or $now -like 'AchmageWing.*') -and !(Test-WingDefault $_)
+    # Returning to the original app after Wing set a type is also a user's choice.
+    $last=$made[$_.Extension]
+    $untouched=if($last){$now -eq $last}else{!$now -or $now -eq $before[$_.Extension] -or $now -like 'AchmageWing.*'}
+    $untouched -and !(Test-WingDefault $_)
   })
   if(!$todo.Count){return}
   # The choice happens in windows of Windows itself, and a silent setup shows none.

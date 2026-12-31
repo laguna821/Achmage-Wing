@@ -23,6 +23,7 @@ $script:returned=@()
 function Assert-Wing($ok,$label){if(!$ok){throw "FAILED $label"};$script:tests++;Write-Output "ok $label"}
 function Sync-WingVicinae($choices){}
 function Get-RunValue($name){$script:Run[$name]}
+function Get-Scope {'wing-test-'+[IO.Path]::GetFileName($sandbox)}
 function Set-RunValue($name,$value){$script:Run[$name]=$value}
 function Get-Choice($ext){$script:Choice[$ext]}
 function Get-WingEffectiveId($ext){$script:Effective[$ext]}
@@ -244,6 +245,21 @@ $failed=$false
 try{Apply-Choices @{layout='single';name_index='1';associations='0'}}catch{$failed=$_.Exception.Message -eq 'Simulated startup error';if(!$failed){throw}}
 Assert-Wing ($failed -and $script:Run.Smooth -ceq $original -and !$script:Run.AchmageWing) 'installation failure restores desktop'
 Assert-Wing ($script:PathValue -ceq $before -and !(Test-Path $SettingsFile)) 'installation failure restores PATH and options'
+& {
+  $Action='apply'
+  $script:attempts=0
+  function Start-Session($c){$script:attempts++;throw [OperationCanceledException]::new('rescue')}
+  function Read-Options {@{layout='single';bar='1';associations='0'}}
+  function Assert-RegistrationFree($c){}
+  function Confirm-DefaultSwitch($c){}
+  function Stop-Session($rescue,$restore){}
+  Write-WingText $SettingsFile 'bar=1'
+  Write-WingText $OriginalFile '{}'
+  $cancelled=$false
+  try{Apply-Choices @{layout='single';bar='1';associations='0'}}catch [OperationCanceledException]{$cancelled=$true}
+  Assert-Wing ($cancelled -and $script:attempts -eq 1 -and [IO.File]::ReadAllText($SettingsFile).Trim() -eq 'bar=1') 'rescue must restore settings without restarting the previous session'
+  [IO.File]::Delete($OriginalFile)
+}
 Write-WingText $SettingsFile 'note=1'
 Write-WingText (Join-Path $HomeDir 'my-note.txt') 'personal text'
 $ix=Join-Path $HomeDir 'files\index'

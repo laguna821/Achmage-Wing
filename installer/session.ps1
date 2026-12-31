@@ -12,6 +12,18 @@ function Test-WingSignal([string]$name){
     try{return $e.WaitOne(0)}finally{$e.Dispose()}
   }catch{return $false}
 }
+function New-WingRescueSignal {
+  [Threading.EventWaitHandle]::new($false,'ManualReset',('Local\AchmageWing.Rescue.'+(Get-Scope)))
+}
+function Request-WingRescue {
+  $signal=New-WingRescueSignal
+  try{[void]$signal.Set()}finally{$signal.Dispose()}
+}
+function Assert-WingStartActive {
+  if($wingStartCancel -and $wingStartCancel.WaitOne(0)){
+    throw [OperationCanceledException]::new((Local-Label 'Rescue cancelled Wing startup.|비상 복구로 Wing 시작을 취소했습니다.'))
+  }
+}
 function Stop-WingGuard {
   $state=Join-Path $HomeDir 'session-active.json'
   if(!(Test-Path -LiteralPath $state)){return}
@@ -28,6 +40,7 @@ function Stop-WingGuard {
 }
 # A part that fails never takes the others with it. Its reason goes to setup.log.
 function Invoke-WingPart($report,[string]$name,[scriptblock]$operation){
+  Assert-WingStartActive
   try{& $operation | Out-Null;$report[$name]='ready'}
   catch{$report[$name]='failed';Write-WingStep ($name+': '+$_.Exception.Message)}
 }
@@ -117,6 +130,11 @@ function Start-WingGuard($c,$report){
 }
 function Start-Session($c){
   if(!$c.layout -or $c.scope -ne (Get-Scope)){throw (Local-Label 'There are no Wing settings for this Windows account.|이 Windows 계정의 Wing 설정이 없습니다.')}
+  # Rescue can run without the configuration lock. Keep its signal alive until this start exits.
+  $wingStartCancel=New-WingRescueSignal
+  try{Start-WingParts $c}finally{$wingStartCancel.Dispose()}
+}
+function Start-WingParts($c){
   if($Action -ne 'heal'){Stop-WingGuard}
   $layout=Get-Layout
   if($layout -ne $c.layout){$c.layout=$layout;Write-Options $c}
@@ -156,6 +174,7 @@ function Start-Session($c){
       }
     }
   }
+  Assert-WingStartActive
   Save-WingReport $report
 }
 function Save-WingReport($report){

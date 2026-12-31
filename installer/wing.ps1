@@ -158,6 +158,7 @@ function Restore-Previous($old){
 # the taskbar, the windows or the other settings from coming back. What failed is reported at the
 # end, and its record stays for the next try. Only an upgrade stops at the first failure.
 function Stop-Session([bool]$Rescue,[bool]$Restore){
+  if($Rescue){Request-WingRescue}
   $failed=New-Object Collections.ArrayList
   $part={param([scriptblock]$work)
     if(!$Rescue -and !$Restore){. $work;return}
