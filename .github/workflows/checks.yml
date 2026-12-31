@@ -24,3 +24,18 @@ jobs:
         run: python -B tests/shell.py
       - name: Check package and release rules
         run: python -B -m unittest discover -s tests
+      - name: Setup, upgrade, recovery and removal
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          $compiler=Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'NSIS\makensis.exe'
+          if (!(Test-Path $compiler)) {
+            choco install nsis --version=3.11 -y --no-progress
+            if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          }
+          $env:MAKENSIS=$compiler
+          foreach ($step in 'tests/installer_preflight.py','tests/installer_flow.py') {
+            python -B $step
+            if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          }

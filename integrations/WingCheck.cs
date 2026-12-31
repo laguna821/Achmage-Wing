@@ -1,4 +1,4 @@
-// Achmage Wing v1.5.0 install auditor. Read-only, never elevated. Outputs fixed labels/counts only.
+// Achmage Wing @VERSION@ install auditor. Read-only, never elevated. Outputs fixed labels/counts only.
 using System;
 using System.IO;
 using System.IO.Pipes;
@@ -83,7 +83,7 @@ internal static partial class WingCheck {
         int build;
         if(!Int32.TryParse(Read(Registry.LocalMachine,@"SOFTWARE\Microsoft\Windows NT\CurrentVersion","CurrentBuildNumber"),out build)) build=0;
         Line("Windows 빌드 "+build+" · "+(Environment.Is64BitOperatingSystem?"64비트":"32비트")+" · 모니터 "+Screen.AllScreens.Length+"대");
-        if(build>0 && build<17763)Line("1.5 설치기 최소 빌드에 미달합니다.");
+        if(build>0 && build<17763)Line("Wing이 지원하는 가장 낮은 빌드(17763)보다 낮습니다.");
         if(build>0 && build<22000)Line("Windows 10용 파일 형식별 연결 검사 · 현재 선택한 앱은 아래에서 확인하세요.");
         if(build>0 && build<19045)Line("내장 Argus 원본의 지원 하한(19045)보다 낮습니다.");
         string sub=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AchmageWing";
@@ -114,7 +114,7 @@ internal static partial class WingCheck {
         byte[] data=File.ReadAllBytes(path);
         using(var sha=SHA256.Create()) {
             if(!Eq(BitConverter.ToString(sha.ComputeHash(data)).Replace("-",""),InventoryHash)) {
-                Line("1.5.0 공식 목록과 다릅니다. 다른 버전 또는 변경된 목록이므로 개별 비교를 건너뜁니다.");return;
+                Line("이 점검기(@VERSION@)와 함께 나온 목록이 아닙니다. 다른 버전 또는 변경된 목록이므로 개별 비교를 건너뜁니다.");return;
             }
         }
         var manifest=Json.Deserialize<Dictionary<string,string>>(Encoding.UTF8.GetString(data));
@@ -352,9 +352,14 @@ internal static partial class WingCheck {
         if(raw.Length==0){Line("저장된 결과가 없습니다.");return;}
         var rows=Json.Deserialize<Dictionary<string,string>>(raw);
         var labels=new Dictionary<string,string>{{"recovery","복원 기록"},{"login","로그인"},{"keys","Wing 단축키"},{"bar","Smooth"},{"wm","창 관리"},{"monitor","자동 복구"},{"folders","폴더와 드라이브"},{"shell","내 PC와 휴지통"},{"shortcuts","바로가기와 Vicinae"},{"apps","앱 등록"},{"machine","관리자 통합"},{"selection","자동 선택"},{"defaults","기본 앱"},{"search","검색"},{"path","명령 경로"}};
-        foreach(var row in labels)if(rows.ContainsKey(row.Key))
-            Line(row.Value+"    "+(rows[row.Key]=="ready"?"완료":rows[row.Key]=="pending"?"추가 확인 필요":"실패"));
-        Line("복구는 사용자 세션과 Wing 소유 연결을 다시 확인합니다. 관리자 통합이 빠졌다면 설치 파일을 다시 실행하세요.");
+        bool failed=false;
+        foreach(var row in labels)if(rows.ContainsKey(row.Key)){
+            string state=rows[row.Key];
+            failed|=state!="ready"&&state!="pending";
+            Line(row.Value+"    "+(state=="ready"?"완료":state!="pending"?"실패":row.Key=="search"?"파일 이름 색인 준비 중 (끝나면 자동으로 전환)":"추가 확인 필요"));
+        }
+        if(failed)Line(@"실패한 이유는 %LOCALAPPDATA%\Achmage\Wing\setup.log 파일에 시각과 함께 남아 있습니다.");
+        Line("복구는 사용자 세션과 Wing 소유 연결을 다시 확인합니다. 관리자 통합이 빠졌다면 자동 복구를 누르고 승인 창에서 \"예\"를 선택하세요.");
     }
     static void Launch(string action,Form f){
         try{
@@ -370,7 +375,7 @@ internal static partial class WingCheck {
     }
     static string Inspect() {
         Log.Clear();Options.Clear();WmOwners.Clear();KeyOwners.Clear();BarOwners.Clear();
-        Line("Achmage Wing 1.5.0    설치 상태 점검");
+        Line("Achmage Wing @VERSION@    설치 상태 점검");
         Line("입력과 실행 결과는 별도 확인이 필요합니다. 이 도구는 단축키를 누르거나 설정을 변경하지 않습니다.");
         Stage("운영체제와 현재 계정",Host);
         Stage("최근 시작 및 설치 결과",LastReport);
@@ -380,7 +385,7 @@ internal static partial class WingCheck {
         Stage("Wing 구성품의 최근 종료·응답 오류",Failures);
         Stage("파일 형식별 연결",Defaults);
         Stage("폴더·작업 관리자·시작 메뉴",Routes);
-        Stage("1.5.0 구성품별 Windows 필수 함수",Platform);
+        Stage("구성품별 Windows 필수 함수",Platform);
         return Log.ToString();
     }
     [STAThread] static void Main(string[] args){

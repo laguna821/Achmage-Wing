@@ -33,7 +33,7 @@ if(![IO.File]::Exists("$user\wing.ini")){throw 'The Windows account cannot see w
 . "$install\wing.ps1" features | Out-Null
 $cfg=Read-Options
 if($cfg.scope -ne (Get-Scope) -or $cfg.associations -ne '1'){throw 'Use an active full-integration profile'}
-if($cfg.login -eq '1' -and (Get-RunValue 'AchmageWing') -ne ('"'+$Bar+'" --wing start')){throw 'Startup entry missing'}
+if($cfg.login -eq '1' -and (Get-RunValue 'AchmageWing') -ne (Get-WingLoginCommand)){throw 'Startup entry missing'}
 $v=Get-VicinaeFiles
 $inventory=Get-Content -LiteralPath "$install\inventory.json" -Raw|ConvertFrom-Json -AsHashtable
 $ids=@()

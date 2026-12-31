@@ -1,6 +1,6 @@
 # Uses the Windows configuration fallback. Nothing in status/doctor changes the desktop.
 [CmdletBinding()]
-param([ValidateSet('settings','defaults','start','check','repair','heal','off','rescue','status','doctor','unregister','features','configure','apply','stage','upgrade','finish','finish-pca','retire','verify-package','recover','dashboard')][string]$Action='status',[switch]$Objects,[string]$Selection)
+param([ValidateSet('settings','defaults','start','check','repair','heal','off','rescue','status','doctor','unregister','features','install','configure','apply','stage','finish','finish-pca','retire','verify-package','recover','dashboard')][string]$Action='status',[switch]$Objects,[switch]$All,[string]$Selection)
 $ErrorActionPreference='Stop'
 if($PSVersionTable.PSVersion.Major -eq 5){$env:PSModulePath=Join-Path $PSHOME 'Modules'}
 function Get-WingSha256([string]$Path){
@@ -12,13 +12,16 @@ function Get-WingSha256([string]$Path){
   }finally{if($stream){$stream.Dispose()};$sha.Dispose()}
 }
 $Root=$PSScriptRoot
+# stage prepares the version that is installed now, if there is one.
 if($Action -eq 'stage'){
   $oldDir=Join-Path $env:LOCALAPPDATA 'Programs\Achmage Wing'
-  if($Root -ine ($oldDir+'.wing-next') -or ![IO.File]::Exists("$oldDir\inventory.json")){throw 'Invalid upgrade stage'}
-  if((Get-Item -LiteralPath $oldDir).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Redirected upgrade path'}
-  $Root=$oldDir
+  if($Root -ine ($oldDir+'.wing-next')){throw 'Invalid upgrade stage'}
+  if([IO.Directory]::Exists($oldDir)){
+    if([IO.File]::GetAttributes($oldDir) -band [IO.FileAttributes]::ReparsePoint){throw 'Redirected upgrade path'}
+    $Root=$oldDir
+  }
 }
-if($Action -in 'stage','configure','upgrade','verify-package'){
+if($Action -in 'stage','install','configure','verify-package'){
   $inventory=[IO.File]::ReadAllText("$PSScriptRoot\inventory.json")|ConvertFrom-Json
   foreach($prop in $inventory.psobject.Properties){
     $name=$prop.Name
@@ -119,6 +122,7 @@ function Save-Original {
   if(Test-Path -LiteralPath $OriginalFile){return}
   $old=@(Get-Process -Name smooth -ErrorAction SilentlyContinue | Where-Object {$_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId -and $_.Path -and $_.Path -ne $Bar} | Select-Object -ExpandProperty Path -Unique)
   if($old.Count -gt 1){throw (Local-Label 'More than one Smooth is running. Close them and try again.|Smooth가 여러 개 실행 중입니다. 종료한 뒤 다시 시도하세요.')}
+  # An entry of our own without this file is what an interrupted setup or removal left.
   $entry=Get-RunValue 'AchmageWing'
   if($entry -and !(Test-WingStartup $entry)){throw 'An existing Wing registration has no matching recovery file.'}
   $before=@{Smooth=(Get-RunValue 'Smooth');Running=$old[0];Created=(Get-Date).ToUniversalTime().ToString('o')}
@@ -194,7 +198,12 @@ function Stop-Session([bool]$Rescue,[bool]$Restore){
     & $part {Sync-WingVicinae @{}}
     & $part {Undo-WingFolders}
     & $part {Sync-WingShellRoutes $false}
-    & $part {Restore-WingMaintenance}
+    & $part {
+      $search=@('search-owner.json','search-pending'|Where-Object {[IO.File]::Exists((Join-Path $HomeDir $_))})
+      Restore-WingMaintenance
+      # The next start replaces Windows Search again.
+      if($search.Count){[IO.File]::WriteAllText((Join-Path $HomeDir 'search-pending'),'1')}
+    }
     $report=Join-Path $HomeDir 'session-report.json'
     if([IO.File]::Exists($report)){[IO.File]::Delete($report)}
   }
@@ -280,6 +289,7 @@ function Show-Diagnostics {
   "Windows Task Manager -> $((Get-WingTaskManagerState).Label)"
   [PSCustomObject]@{Layout=(Get-Layout);WingProcesses=$items.Count;Startup=[bool](Get-RunValue 'AchmageWing');Recovery=[bool](Read-Original);BuiltInNameIndex=($cfg.name_index -eq '1')} | Format-List
   $items | Format-Table -AutoSize
+  "Search: $(if([IO.File]::Exists("$HomeDir\search-owner.json")){'Wing'}elseif([IO.File]::Exists("$HomeDir\search-pending")){'Windows, until the Wing index is ready'}else{'Windows'})"
   foreach($cls in 'Directory','Drive'){
     $handler=Get-Item -LiteralPath "$(Get-FolderBase)\$cls\shell\open\command" -ErrorAction SilentlyContinue
     $enabled=$handler -and $handler.GetValue('') -ceq (Get-FolderCommand)
@@ -328,6 +338,10 @@ if($Action -notin 'status','doctor','features','defaults','dashboard','check'){
   if(!$owned){$mutex.Dispose();$mutex=$null}
   if(!$owned -and $Action -ne 'rescue'){throw (Local-Label 'Another Wing setup is still running. Try again when it ends.|다른 Wing 설정 작업이 진행 중입니다. 끝난 뒤 다시 시도하세요.')}
 }
+# The installer shows this line when a step fails.
+$Reason=Join-Path $HomeDir 'setup-error.txt'
+$setup=$Action -in 'stage','install','configure','recover','finish','unregister'
+if($setup -and [IO.File]::Exists($Reason)){[IO.File]::Delete($Reason)}
 try{
 switch($Action){
   'features' {$Labels.Keys;return}
@@ -354,13 +368,18 @@ switch($Action){
   }
   'dashboard' {Show-WingDashboard;return}
   'stage' {
-    if($cfg.scope -and $cfg.scope -ne (Get-Scope)){throw 'Existing user profile belongs to another account'}
-    Assert-AppsClosed
-    try{Stop-Session $false $false}catch{Start-Session $cfg;throw}
+    if($Root -ieq $oldDir){
+      if($cfg.layout -and $cfg.scope -ne (Get-Scope)){throw (Local-Label 'This Wing profile belongs to another Windows account.|다른 Windows 계정의 Wing 설정입니다.')}
+      Assert-AppsClosed
+      # If this fails, setup starts the installed version again with its own scripts.
+      Stop-Session $false $false
+    }
+    Clear-WingWay $oldDir
+    Clear-WingStage $PSScriptRoot
     return
   }
   'recover' {Sync-WingShellRoutes $false;Restore-WingMaintenance;Stop-Session $false $false;return}
-  'upgrade' {Show-Settings $cfg;return}
+  'install' {Install-Wing;return}
   'finish' {Complete-WingInstall;Complete-WingUpgrade;return}
   'check' {Start-Process -FilePath (Join-Path $Root 'WingCheck.exe');return}
   'repair' {Repair-WingSession;return}
@@ -371,8 +390,13 @@ switch($Action){
   'start' {Repair-WingSession;return}
   'off' {Stop-Session $false $true;return}
   'rescue' {Stop-Session $true $false;return}
-  'unregister' {Remove-Integrations;Complete-WingUpgrade;return}
+  'unregister' {Remove-Integrations;Complete-WingUpgrade;Clear-WingHome $All;return}
 }
- }finally{
+}catch{
+  if($setup){
+    try{Write-WingStep $_.Exception.Message;[IO.File]::WriteAllText($Reason,$_.Exception.Message.Replace("`r",' ').Replace("`n",' '),[Text.UnicodeEncoding]::new($false,$false))}catch{}
+  }
+  throw
+}finally{
   if($mutex){$mutex.ReleaseMutex();$mutex.Dispose()}
 }

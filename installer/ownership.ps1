@@ -35,15 +35,42 @@ function Remove-WingPath {
   if($value -cne $next){Set-UserPath $next}
   [IO.File]::Delete($PathReceipt)
 }
+function Get-WingOpenApps {
+  @(Get-Inventory|Where-Object Name -NotIn 'wing-session','smooth','leopardwm','leopardwm-watchdog','lwm','leopardwm-cli','pwsh')
+}
+# Asks each window to close, as its own close button would. An app with unsaved work puts up its
+# own question and stays. A capture or a recording is never interrupted.
+function Close-WingApps {
+  $asked=@{}
+  for($i=0;$i -lt 40;$i++){
+    $open=@(Get-WingOpenApps|Where-Object Name -NE 'wing-capture')
+    if(!$open.Count){return}
+    foreach($app in $open){
+      $p=Get-Process -Id $app.Pid -ErrorAction SilentlyContinue
+      if(!$p){continue}
+      try{
+        $window=$p.MainWindowHandle
+        if($window -ne [IntPtr]::Zero -and !$asked[$window]){
+          $asked[$window]=$true
+          [void]$p.CloseMainWindow()
+        }
+      }catch{}finally{$p.Dispose()}
+    }
+    Start-Sleep -Milliseconds 125
+  }
+}
 function Assert-AppsClosed {
+  Close-WingApps
   if((Test-Path -LiteralPath "$Root\wing-keeper.exe") -and (Own-Process "$Root\files\rustyfiles.exe")){
     # The RustyFiles UI thread checks for windows and running file operations.
     # A visible or busy instance always blocks replacement.
     $null=& $Aw search '::wing-retire-idle'
     for($i=0;$i -lt 24 -and (Own-Process "$Root\files\rustyfiles.exe");$i++){Start-Sleep -Milliseconds 125}
   }
-  $open=@(Get-Inventory|Where-Object Name -NotIn 'wing-session','smooth','leopardwm','leopardwm-watchdog','lwm','leopardwm-cli','pwsh')
-  if($open.Count){throw ('Save your work and close Wing apps before removal: '+(($open.Name|Select-Object -Unique) -join ', '))}
+  $open=@(Get-WingOpenApps)
+  if($open.Count){
+    throw ((Local-Label 'Save your work and close these Wing apps|작업을 저장하고 다음 Wing 앱을 닫아 주세요')+': '+(($open.Name|Select-Object -Unique) -join ', '))
+  }
 }
 function Convert-WingSelection([string]$bits,[string]$layout){
   if($layout -notin 'single','side','stacked' -or $bits.Length -ne $Features.Count -or $bits -cnotmatch '^[01]+$'){throw 'Invalid feature selection'}
@@ -54,9 +81,20 @@ function Convert-WingSelection([string]$bits,[string]$layout){
   }
   return $c
 }
+# Setup without questions: the stored choices, or every feature that fits this PC.
+function Install-Wing {
+  Write-WingStep 'Connecting the taskbar, shortcuts, file manager and apps.|작업 표시줄, 단축키, 파일 관리자와 앱을 연결합니다.'
+  # A feature that the earlier version did not have yet starts out on, as in the settings window.
+  $bits=foreach($f in $Features){if($cfg.layout -and $cfg.ContainsKey($f.key)){[int]($cfg[$f.key] -eq '1')}else{1}}
+  $c=Convert-WingSelection (-join $bits) (Get-Layout)
+  if(!$cfg.layout){$c.defaults='auto'}
+  Apply-Choices $c
+}
 function Apply-Choices($c) {
-  $install=$Action -in 'configure','upgrade'
+  # Setup goes on when one part fails, and reports it at the end.
+  $install=$Action -in 'install','configure'
   if(!$install){Assert-RegistrationFree $c}
+  elseif($c.files -eq '1' -and $c.name_index -eq '1'){Initialize-WingCloudNames}
   $previous=Read-Options
   # Whether Wing may set the default apps of Windows: auto or ask.
   if(!$c.defaults -and $previous.defaults){$c.defaults=$previous.defaults}
@@ -65,13 +103,14 @@ function Apply-Choices($c) {
   # Keep the original receipt across an in-place settings change. Starting
   # the standalone downloaded Smooth here can trigger a Windows warning.
   $restart=(Test-Path -LiteralPath $OriginalFile) -and $previous.bar -eq '1' -and $c.bar -eq '1'
-  if($Action -ne 'upgrade' -and (Test-Path -LiteralPath $OriginalFile)){Stop-Session $false (!$restart)}
+  # The stage step has already stopped the session of an upgrade.
+  if($Action -ne 'install' -and (Test-Path -LiteralPath $OriginalFile)){Stop-Session $false (!$restart)}
   $pathBefore=Test-Path -LiteralPath $PathReceipt
   try{
     Write-Options $c
     if(!$install){Add-WingPath}
     Start-Session $c
-    if($Action -in 'configure','upgrade'){
+    if($install){
       Invoke-WingPart $script:SessionResult path {Add-WingPath}
       Invoke-WingPart $script:SessionResult apps {
         Assert-RegistrationFree $c
@@ -88,21 +127,23 @@ function Apply-Choices($c) {
     }
   }catch{
     $cause=$_
-    if(Test-Path -LiteralPath $OriginalFile){Stop-Session $false $true}
+    # The way back goes on, and the user sees why setup failed, not why the way back was incomplete.
+    if(Test-Path -LiteralPath $OriginalFile){try{Stop-Session $false $true}catch{Write-WingStep $_.Exception.Message}}
     Unregister-Apps $previous
     if($cause.Exception -is [OperationCanceledException]){$restart=$false}
     if($saved){
       Write-WingText $SettingsFile $saved
       if($previous.associations -eq '1'){Register-Apps $previous}
-      if($restart){Start-Session $previous}
+      if($restart -and !$install){Start-Session $previous}
     }elseif(Test-Path -LiteralPath $SettingsFile){[IO.File]::Delete($SettingsFile)}
     if(!$pathBefore){Remove-WingPath}
     if(!$saved -and (Test-Path -LiteralPath $TypeReceipt)){[IO.File]::Delete($TypeReceipt)}
     throw $cause
   }
-  if($Action -in 'configure','upgrade'){return}
-  # A declined or unavailable Settings page must not undo a successful install.
-  if($c.associations -eq '1' -and ($Action -eq 'configure' -or $previous.associations -ne '1' -or
+  # Setup sets the default apps later, in its finish step.
+  if($install){return}
+  # A declined or unavailable Settings page must not undo a successful change.
+  if($c.associations -eq '1' -and ($previous.associations -ne '1' -or
       @('note','photo','media').Where({$c[$_] -eq '1' -and $previous[$_] -ne '1'}).Count)){
     try{Show-WingDefaultReview $c -FirstRun}
     catch{

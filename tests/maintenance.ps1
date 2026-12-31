@@ -12,13 +12,17 @@ function Get-Service([string]$Name,$ErrorAction){
   if($Name -cne 'AchmageWingMaintenance'){throw 'Unexpected service'}
   if($script:installed){[pscustomobject]@{Name=$Name}}
 }
-function Start-Process($FilePath,$Verb,$WindowStyle,$ArgumentList,[switch]$PassThru,[switch]$Wait){
-  if($FilePath -cne (Join-Path $Root 'wing-keeper.exe') -or $Verb -ne 'RunAs' -or $WindowStyle -ne 'Hidden' -or !$PassThru -or !$Wait){throw 'Wrong installer request'}
-  if($ArgumentList.Count -ne 2 -or $ArgumentList[0] -cne 'install' -or $ArgumentList[1] -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value){throw 'Wrong account'}
+function Local-Label([string]$Text){$Text.Split('|')[0]}
+function Start-WingElevated([string]$File,[object[]]$Arguments){
+  if($File -cne (Join-Path $Root 'wing-keeper.exe')){throw 'Wrong installer request'}
+  if($Arguments.Count -ne 2 -or $Arguments[0] -cne 'install' -or $Arguments[1] -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value){throw 'Wrong account'}
   $script:attempts++
   if(!$script:consent){throw 'Cancelled by user'}
   $script:installed=$true
-  [pscustomobject]@{ExitCode=0}
+  $dummy=[pscustomobject]@{ExitCode=0}
+  $dummy|Add-Member ScriptMethod WaitForExit {}
+  $dummy|Add-Member ScriptMethod Dispose {}
+  $dummy
 }
 function Invoke-FakeWing { $script:searchRequested=$true; throw 'Unexpected search change' }
 $Aw='Invoke-FakeWing'
