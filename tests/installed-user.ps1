@@ -75,7 +75,9 @@ foreach($tool in $FileTypes.Keys){
   $prog='AchmageWing.'+$tool
   $cmd=Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\$prog\shell\open\command"
   if($cmd.GetValue('') -cne (Get-WingOpenCommand $tool)){throw "Stale handler for $prog"}
-  foreach($ext in $FileTypes[$tool]){
+  # An older IeumOffice opens only a part of the list.
+  $offered=if($tool -eq 'ieum'){@(Get-WingOfficeTypes)}else{$FileTypes[$tool]}
+  foreach($ext in $offered){
     $typeId=Get-WingTypeId $tool $ext
     $cap=Get-Item -LiteralPath "HKCU:\Software\Achmage\Wing\Capabilities\$tool\FileAssociations"
     if($cap.GetValue($ext) -ne $typeId){throw "Stale association for $ext"}
@@ -101,7 +103,9 @@ foreach($tool in $FileTypes.Keys){
 }
 "Verified Windows user profile, uninstall entry, $ok app links, folder and drive handlers"
 $report=Get-WingDefaultReport $cfg
-if($registered.Count -ne $report.Total){throw 'Registration and preferred type counts disagree'}
+# Types that the user gave to another Achmage app stay with it.
+$others=@($registered.Keys|Where-Object {Test-WingOtherAchmageApp $_}).Count
+if($registered.Count-$others -ne $report.Total){throw 'Registration and preferred type counts disagree'}
 $legacy=Get-Item -LiteralPath (Get-WingTextClassRoot) -ErrorAction SilentlyContinue
 if($legacy -and $legacy.GetValue('AchmageWingOwner') -ceq (Get-WingOpenCommand 'note')){
   $open=Get-Item -LiteralPath ((Get-WingTextClassRoot)+'\shell\open\command')

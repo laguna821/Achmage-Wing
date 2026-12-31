@@ -775,10 +775,10 @@ index 0a3145f5f4cdf4f3cbb44667b1876bc514230a8b..d508374a2ff35598140b5f707ec93c88
      use super::*;
 diff --git a/crates/shell/src/views/wing_pages.rs b/crates/shell/src/views/wing_pages.rs
 new file mode 100644
-index 0000000..4ae3354
+index 0000000000000000000000000000000000000000..3d22c055d1d391787f1b4121d00e68610c642f2a
 --- /dev/null
 +++ b/crates/shell/src/views/wing_pages.rs
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,85 @@
 +// In the Smooth settings view, reuse its native rows, keyboard focus and scroll container.
 +fn wing_rows(l: &mut List, group: u64) {
 +    use crate::wing_options::{catalog, draft, label};
@@ -818,24 +818,28 @@ index 0000000..4ae3354
 +        }
 +        if d.original[22] {
 +            l.section(label("Windows file associations|Windows 파일 연결"));
-+            let ieum = std::env::var_os("ProgramFiles")
-+                .is_some_and(|dir| std::path::PathBuf::from(dir).join(r"IeumOffice\IeumOffice.exe").is_file());
++            // Installed for every user of this PC, or for this user only.
++            let ieum = [("ProgramFiles", "", "Machine"), ("LOCALAPPDATA", "Programs", "User")].into_iter()
++                .find(|(base, dir, _)| std::env::var_os(base).is_some_and(|base|
++                    std::path::PathBuf::from(base).join(dir).join(r"IeumOffice\IeumOffice.exe").is_file()));
 +            l.button(label("Check Windows defaults|Windows 기본 앱 확인"),
 +                label("Review remaining types and recheck after changes|남은 확장자만 모아서 확인하고 설정을 바꾸면 다시 검사합니다."),
 +                label("Review|확인하기"), Act::Wing("defaults",0));
-+            if ieum {
++            if let Some((_, _, scope)) = ieum {
 +                l.button(label("IeumOffice|이음오피스"),
-+                    label("Documents, Markdown, PDF, spreadsheets, slides and pictures|한글 · 문서 · MD · PDF · 표 · 발표 · 사진"),
++                    label("Documents, Markdown, PDF, spreadsheets and slides|한글 · 문서 · MD · PDF · 표 · 발표"),
 +                    label("Choose defaults|기본값 선택"),
-+                    Act::Url("ms-settings:defaultapps?registeredAppMachine=IeumOffice".into()));
++                    Act::Url(format!("ms-settings:defaultapps?registeredApp{scope}=IeumOffice")));
 +            }
-+            for (index, tool, title, extensions) in [
-+                (12, "Wing%20Notepad", "Notepad|메모장", "TXT · LOG"),
-+                (14, "Wing%20PhotoView", "PhotoView|사진 뷰어", "JPG · JPEG · PNG · BMP"),
-+                (15, "Wing%20Media%20Player", "Media player|미디어 플레이어", "MP4 · MP3 · WAV"),
++            for (index, tool, title) in [
++                (12, "Wing%20Notepad", "Notepad|메모장"),
++                (14, "Wing%20PhotoView", "PhotoView|사진 뷰어"),
++                (15, "Wing%20Media%20Player", "Media player|미디어 플레이어"),
 +            ] {
-+                if d.original[index] && !(ieum && index == 14) {
-+                    l.button(label(title), extensions, label("Choose defaults|기본값 선택"),
++                if d.original[index] {
++                    let types: Vec<_> = catalog()[index]["extensions"].as_array().into_iter().flatten()
++                        .filter_map(|e| e.as_str()).map(str::to_uppercase).collect();
++                    l.button(label(title), &types.join(" · "), label("Choose defaults|기본값 선택"),
 +                        Act::Url(format!("ms-settings:defaultapps?registeredAppUser={tool}")));
 +                }
 +            }
@@ -1112,7 +1116,7 @@ index 0000000000000000000000000000000000000000..5a577c432950c5127e13f3a565b4fb84
 +}
 diff --git a/crates/shell/src/wing-features.json b/crates/shell/src/wing-features.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..1cbc851ee96aa1a274e7779759090672c198b7b3
+index 0000000000000000000000000000000000000000..6eb34e5779374d88520e5ae889746f0894d1c312
 --- /dev/null
 +++ b/crates/shell/src/wing-features.json
 @@ -0,0 +1,26 @@
@@ -1129,17 +1133,17 @@ index 0000000000000000000000000000000000000000..1cbc851ee96aa1a274e7779759090672
 +  {"key":"files","group":1,"label":"RustyFiles file manager|RustyFiles 탐색기","detail":"Use for pinned Explorer and opening folders.|고정된 탐색기 아이콘과 폴더 열기에 사용합니다.","needs":"","stacked":false},
 +  {"key":"key_files","group":1,"label":"Open file manager|탐색기 단축키","detail":"Win + E|Win + E","needs":"files","stacked":false},
 +  {"key":"name_index","group":1,"label":"Built-in filename index|내장 파일명 색인","detail":"Search in RustyFiles. Try  report !draft ext:pdf|탐색기 안에서 검색합니다. 예시  회의 !초안 ext:pdf","needs":"files","stacked":false},
-+  {"key":"note","group":1,"label":"WinRust Notepad|WinRust 메모장","detail":"|","needs":"","stacked":false},
++  {"key":"note","group":1,"label":"WinRust Notepad|WinRust 메모장","detail":"|","needs":"","stacked":false,"extensions":["txt","log","ini","cfg","md"]},
 +  {"key":"calc","group":1,"label":"Calculator|계산기","detail":"|","needs":"","stacked":false},
-+  {"key":"photo","group":1,"label":"Photo viewer|사진 뷰어","detail":"|","needs":"","stacked":false},
-+  {"key":"media","group":1,"label":"Media player|미디어 플레이어","detail":"|","needs":"","stacked":false},
++  {"key":"photo","group":1,"label":"Photo viewer|사진 뷰어","detail":"|","needs":"","stacked":false,"extensions":["jpg","jpeg","jfif","png","bmp","gif","tif","tiff","webp"]},
++  {"key":"media","group":1,"label":"Media player|미디어 플레이어","detail":"|","needs":"","stacked":false,"extensions":["mp3","wav","wma","m4a","aac","flac","mp4","m4v","mkv","avi","wmv","mov","3gp"]},
 +  {"key":"shot","group":2,"label":"Screenshot|화면 캡처","detail":"|","needs":"","stacked":false},
 +  {"key":"key_shot","group":2,"label":"Capture shortcut|화면 캡처 단축키","detail":"Win + Shift + S|Win + Shift + S","needs":"shot","stacked":false},
 +  {"key":"record","group":2,"label":"Screen recording|화면 녹화","detail":"Stop and save with aw rec stop.|녹화 중지와 저장은 aw rec stop","needs":"","stacked":false},
 +  {"key":"key_record","group":2,"label":"Recording shortcut|녹화 단축키","detail":"Win + Shift + R|Win + Shift + R","needs":"record","stacked":false},
 +  {"key":"argus","group":2,"label":"Argus Task Manager|Argus 작업 관리자","detail":"Also opens from Ctrl+Alt+Delete on this PC.|이 PC에서 Ctrl+Alt+Delete의 작업 관리자도 Argus로 엽니다.","needs":"","stacked":false},
 +  {"key":"key_monitor","group":2,"label":"Monitor shortcut|자원 관리 단축키","detail":"Ctrl + Shift + Esc|Ctrl + Shift + Esc","needs":"argus","stacked":false},
-+  {"key":"associations","group":1,"label":"Folder and file associations|폴더와 파일 연결","detail":"When enabled, Notepad opens TXT and LOG. IeumOffice opens Markdown and supported documents.|메모장을 켜면 TXT와 LOG가 메모장으로 열립니다. MD와 지원 문서는 이음오피스로 열립니다.","needs":"","stacked":false,"ieumOffice":{"extensions":["docx","odt","xlsx","xlsm","xls","csv","tsv","ods","pptx","pdf","md","markdown","txt","json","html","htm","xmind","hwp","hwpx","epub","drawio","dio","vsdx","whiteboard","voicenote","excalidraw","png","jpg","jpeg","webp","gif","bmp","mm","twd","doc","dot","ppt"],"doubleExtensions":["drawio.svg","drawio.png","excalidraw.svg","excalidraw.png"]}},
++  {"key":"associations","group":1,"label":"Folder and file associations|폴더와 파일 연결","detail":"Text, pictures, music and video open in the Wing apps. Documents and Markdown open in IeumOffice when installed.|텍스트·사진·음악·영상은 Wing 앱으로 열립니다. 문서와 MD는 이음오피스가 있으면 이음오피스로 열립니다.","needs":"","stacked":false,"ieumOffice":{"extensions":["docx","odt","xlsx","xlsm","xls","csv","tsv","ods","pptx","pdf","md","markdown","txt","json","html","htm","xmind","hwp","hwpx","epub","drawio","dio","vsdx","whiteboard","voicenote","excalidraw","png","jpg","jpeg","webp","gif","bmp","mm","twd","doc","dot","ppt"],"doubleExtensions":["drawio.svg","drawio.png","excalidraw.svg","excalidraw.png"]}},
 +  {"key":"login","group":3,"label":"Start at sign-in|로그인 시 시작","detail":"|","needs":"","stacked":false}
 +]
 diff --git a/crates/shell/src/wing.rs b/crates/shell/src/wing.rs
@@ -1329,7 +1333,7 @@ index 0000000000000000000000000000000000000000..79c3b3f6e6dd7480179164fbcace71cf
 +}
 diff --git a/crates/shell/src/wing_options.rs b/crates/shell/src/wing_options.rs
 new file mode 100644
-index 0000000..b232a40
+index 0000000000000000000000000000000000000000..b232a40d7e53f12c4aba8ae5582f6f52f072da5a
 --- /dev/null
 +++ b/crates/shell/src/wing_options.rs
 @@ -0,0 +1,179 @@

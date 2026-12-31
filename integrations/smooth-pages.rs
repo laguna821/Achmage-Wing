@@ -37,24 +37,28 @@ fn wing_rows(l: &mut List, group: u64) {
         }
         if d.original[22] {
             l.section(label("Windows file associations|Windows 파일 연결"));
-            let ieum = std::env::var_os("ProgramFiles")
-                .is_some_and(|dir| std::path::PathBuf::from(dir).join(r"IeumOffice\IeumOffice.exe").is_file());
+            // Installed for every user of this PC, or for this user only.
+            let ieum = [("ProgramFiles", "", "Machine"), ("LOCALAPPDATA", "Programs", "User")].into_iter()
+                .find(|(base, dir, _)| std::env::var_os(base).is_some_and(|base|
+                    std::path::PathBuf::from(base).join(dir).join(r"IeumOffice\IeumOffice.exe").is_file()));
             l.button(label("Check Windows defaults|Windows 기본 앱 확인"),
                 label("Review remaining types and recheck after changes|남은 확장자만 모아서 확인하고 설정을 바꾸면 다시 검사합니다."),
                 label("Review|확인하기"), Act::Wing("defaults",0));
-            if ieum {
+            if let Some((_, _, scope)) = ieum {
                 l.button(label("IeumOffice|이음오피스"),
-                    label("Documents, Markdown, PDF, spreadsheets, slides and pictures|한글 · 문서 · MD · PDF · 표 · 발표 · 사진"),
+                    label("Documents, Markdown, PDF, spreadsheets and slides|한글 · 문서 · MD · PDF · 표 · 발표"),
                     label("Choose defaults|기본값 선택"),
-                    Act::Url("ms-settings:defaultapps?registeredAppMachine=IeumOffice".into()));
+                    Act::Url(format!("ms-settings:defaultapps?registeredApp{scope}=IeumOffice")));
             }
-            for (index, tool, title, extensions) in [
-                (12, "Wing%20Notepad", "Notepad|메모장", "TXT · LOG"),
-                (14, "Wing%20PhotoView", "PhotoView|사진 뷰어", "JPG · JPEG · PNG · BMP"),
-                (15, "Wing%20Media%20Player", "Media player|미디어 플레이어", "MP4 · MP3 · WAV"),
+            for (index, tool, title) in [
+                (12, "Wing%20Notepad", "Notepad|메모장"),
+                (14, "Wing%20PhotoView", "PhotoView|사진 뷰어"),
+                (15, "Wing%20Media%20Player", "Media player|미디어 플레이어"),
             ] {
-                if d.original[index] && !(ieum && index == 14) {
-                    l.button(label(title), extensions, label("Choose defaults|기본값 선택"),
+                if d.original[index] {
+                    let types: Vec<_> = catalog()[index]["extensions"].as_array().into_iter().flatten()
+                        .filter_map(|e| e.as_str()).map(str::to_uppercase).collect();
+                    l.button(label(title), &types.join(" · "), label("Choose defaults|기본값 선택"),
                         Act::Url(format!("ms-settings:defaultapps?registeredAppUser={tool}")));
                 }
             }

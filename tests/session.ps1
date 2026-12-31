@@ -47,7 +47,8 @@ function Sync-WingVicinae($c){if($fail -eq 'shortcuts'){throw 'shortcuts failed'
 function Start-WingGuard($c,$report){if($fail -eq 'monitor'){throw 'monitor failed'}}
 function Enable-WingMaintenance {$script:steps+='admin';if($deny){throw 'user declined'}}
 function Get-WingDefaultReport($c){@{Pending=0}}
-function Invoke-WingDefaultAutomation($c){$script:steps+='defaults'}
+function Test-WingAutoDefaults($c){$auto}
+function Connect-WingDefaults($c){$script:steps+='defaults'}
 function Register-Apps($c){$script:registered++}
 function Save-Choices {}
 function Assert-RegistrationFree($c){}
@@ -76,15 +77,16 @@ try{
   Assert-Session ($script:registered -eq 1 -and $script:opened -eq 1) 'repair not completed'
   $Action='finish'
   foreach($deny in $false,$true){
-    $script:steps=@()
-    Write-WingText (Join-Path $HomeDir 'defaults-once') (Get-Scope)
+    $script:steps=@();$auto=$true
     Complete-WingInstall
-    Assert-Session (($script:steps -join ',') -eq 'admin,defaults') 'first approval then defaults, once'
-    Assert-Session (!(Test-Path (Join-Path $HomeDir 'defaults-once'))) 'choice replay'
+    Assert-Session (($script:steps -join ',') -eq 'admin,defaults') 'first approval, then default apps'
     $r=[IO.File]::ReadAllText((Join-Path $HomeDir 'session-report.json'))|ConvertFrom-Json
     Assert-Session (($r.machine -eq 'failed') -eq $deny) 'machine result'
     Assert-Session ($r.keys -eq 'ready') 'UAC failure stopped shortcuts'
   }
+  $script:steps=@();$deny=$false;$auto=$false
+  Complete-WingInstall
+  Assert-Session (($script:steps -join ',') -eq 'admin') 'no choice of the user, no change of default apps'
   $Action='heal'
   $script:SessionResult=$null
   Invoke-WingHeal
@@ -115,6 +117,6 @@ try{
   Assert-Session $blocked 'cross-user profile not rejected'
   "PASS $script:cases isolated session, repair, approval and cancellation checks"
 }finally{
-  foreach($file in 'defaults-once','session-report.json'){[IO.File]::Delete((Join-Path $HomeDir $file))}
+  [IO.File]::Delete((Join-Path $HomeDir 'session-report.json'))
   if([IO.Directory]::Exists($HomeDir)){[IO.Directory]::Delete($HomeDir)}
 }

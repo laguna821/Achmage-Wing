@@ -197,7 +197,7 @@ def build_checker(payload):
         subprocess.run([str(compiler),"/nologo","/platform:x64","/target:winexe","/optimize+",
             "/warnaserror+","/codepage:65001","/r:System.Windows.Forms.dll","/r:System.Drawing.dll",
             "/r:System.Web.Extensions.dll","/r:System.ServiceProcess.dll","/resource:"+str(inputs)+",WingImports",
-            "/win32manifest:"+str(source/"WingCheck.manifest"),"/out:"+str(payload/"WingCheck.exe"),
+            "/resource:"+str(payload/"features.json")+",WingFeatures","/win32manifest:"+str(manifest),"/out:"+str(payload/"WingCheck.exe"),
             str(code),str(source/"WingPlatform.cs")],check=True)
 
 def assemble(launcher, components, artifacts):

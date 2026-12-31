@@ -211,18 +211,14 @@ function Complete-WingInstall {
     $saved=[IO.File]::ReadAllText($previous)|ConvertFrom-Json
     foreach($entry in $saved.psobject.Properties){$report[$entry.Name]=$entry.Value}
   }
-  # Consume the user's per-install choice once. It cannot replay on login or repair.
-  $file=Join-Path $HomeDir 'defaults-once'
-  $requested=([IO.File]::Exists($file) -and [IO.File]::ReadAllText($file) -eq (Get-Scope))
-  if([IO.File]::Exists($file)){[IO.File]::Delete($file)}
   Invoke-WingPart $report machine {Enable-WingMaintenance}
   if($report.machine -eq 'failed' -and $script:MachineIntegrated){
     $report.machine='ready'
     $report.search='failed'
   }
   if($cfg.associations -eq '1'){
-    if($requested -and $report.apps -eq 'ready'){
-      Invoke-WingPart $report selection {Invoke-WingDefaultAutomation $cfg}
+    if($report.apps -ne 'failed' -and (Test-WingAutoDefaults $cfg)){
+      Invoke-WingPart $report selection {Connect-WingDefaults $cfg}
     }
     try{
       $report.defaults=if((Get-WingDefaultReport $cfg).Pending){'pending'}else{'ready'}

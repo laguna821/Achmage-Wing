@@ -6,6 +6,15 @@ function Get-WingOpenCommand([string]$tool){
   $file=Join-Path $Root ('launchers\'+(Get-WingAppTitle $tool)+'.exe')
   '"'+$file+'" "%1"'
 }
+# True for our own class, also when an interrupted setup did not get to its command.
+function Test-WingOwnClass([string]$tool){
+  $key=Get-Item -LiteralPath "HKCU:\Software\Classes\AchmageWing.$tool\shell\open\command" -ErrorAction SilentlyContinue
+  $command=if($key){$key.GetValue('')}
+  if(!$command){return $true}
+  # IeumOffice may have moved, or gone, since it was registered.
+  if($tool -eq 'ieum'){return $command -match '^"[^"]+\\IeumOffice\.exe" "%1"$'}
+  $command -in @(('"'+$Aw+'" '+$tool+' "%1"'),('"'+$Bar+'" --wing '+$tool+' "%1"'),(Get-WingOpenCommand $tool))
+}
 function Set-WingOpenWith([string]$ext,[string]$id,[bool]$register){
   $user=[Microsoft.Win32.Registry]::CurrentUser
   $name="Software\Classes\$ext\OpenWithProgids"
@@ -117,7 +126,14 @@ function Register-Apps($c){
       [void](New-ItemProperty -LiteralPath $key -Name ApplicationIcon -Value $icon -Force)
     }
     [void](New-ItemProperty -LiteralPath "HKCU:\$cap" -Name ApplicationDescription -Value "Open with Achmage Wing $tool" -Force)
+    $offered=if($tool -eq 'ieum'){@(Get-WingOfficeTypes)}else{$map[$tool]}
     foreach($ext in $map[$tool]){
+      if($ext -notin $offered){
+        # Registered by an earlier version of Wing, but the installed IeumOffice cannot open it.
+        Remove-ItemProperty -LiteralPath "HKCU:\$cap\FileAssociations" -Name $ext -ErrorAction SilentlyContinue
+        Set-WingOpenWith $ext $id $false
+        continue
+      }
       $typeId=Get-WingTypeId $tool $ext
       [void](New-ItemProperty -LiteralPath "HKCU:\$cap\FileAssociations" -Name $ext -Value $typeId -Force)
       Set-WingOpenWith $ext $id (Test-WingOfferHandler $tool $ext $typeId)
@@ -136,34 +152,33 @@ function Unregister-Apps($keep=@{}) {
     if(Test-WingFileTool $keep $tool){continue}
     $id="AchmageWing.$tool"
     $cap="Software\Achmage\Wing\Capabilities\$tool"
+    if(!(Test-WingOwnClass $tool)){continue}
     $registered=Get-Item -LiteralPath 'HKCU:\Software\RegisteredApplications' -ErrorAction SilentlyContinue
-    if(!$registered){continue}
-    $ours=@($id,(Get-WingAppTitle $tool))|Where-Object {$registered.GetValue($_) -eq $cap}
-    if(!$ours){continue}
-    $key=Get-Item -LiteralPath "HKCU:\Software\Classes\$id\shell\open\command" -ErrorAction SilentlyContinue
-    if(!$key -or $key.GetValue('') -notin @(('"'+$Aw+'" '+$tool+' "%1"'),('"'+$Bar+'" --wing '+$tool+' "%1"'),(Get-WingOpenCommand $tool))){continue}
+    if($registered){
+      foreach($entry in @($id,(Get-WingAppTitle $tool))|Where-Object {$registered.GetValue($_) -eq $cap}){
+        Remove-ItemProperty -LiteralPath 'HKCU:\Software\RegisteredApplications' -Name $entry
+      }
+    }
     foreach($ext in $FileTypes[$tool]){Set-WingOpenWith $ext $id $false}
-    foreach($entry in $ours){Remove-ItemProperty -LiteralPath 'HKCU:\Software\RegisteredApplications' -Name $entry}
-    Remove-Item -LiteralPath "HKCU:\Software\Classes\$id" -Recurse
-    Remove-Item -LiteralPath "HKCU:\$cap" -Recurse
+    foreach($key in "HKCU:\Software\Classes\$id","HKCU:\$cap"){
+      if(Test-Path -LiteralPath $key){Remove-Item -LiteralPath $key -Recurse}
+    }
   }
   Notify-WingShell
 }
-function Test-WingDefaultAutomationSupported {
-  try{return ([int](Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber -ErrorAction Stop) -ge 17763)}
-  catch{return $false}
-}
-function Test-WingModernDefaultPage {
-  # Windows 10 has a different chooser and no per-app Settings deep links.
+# Windows 11 has a Settings page for each type. Windows 10 has only its app chooser, and no
+# links to the page of one app.
+function Get-WingDefaultMethod {
   try{
-    $build=Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber -ErrorAction Stop
-    return ([int]$build -ge 22000)
-  }catch{return $false}
+    $build=[int](Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber -ErrorAction Stop)
+  }catch{return}
+  if($build -ge 22000){'settings'}elseif($build -ge 17763){'chooser'}
 }
 # Windows Settings is the decision point for an existing user account.
 # Group only unresolved extensions and use the machine registration where it exists.
 function Get-WingDefaultGroups($rows,$nativeTypes) {
-  $modern=(Test-WingDefaultAutomationSupported) -and (Test-WingModernDefaultPage)
+  $modern=(Get-WingDefaultMethod) -eq 'settings'
+  $scope=if($IeumExe -like "$env:LOCALAPPDATA\*"){'User'}else{'Machine'}
   foreach($row in $rows){
     if(!$row.Pending.Count){continue}
     $title=Get-WingAppTitle $row.Tool
@@ -175,7 +190,7 @@ function Get-WingDefaultGroups($rows,$nativeTypes) {
       $native=@($row.Pending|Where-Object {$_ -in $nativeTypes})
       $extra=@($row.Pending|Where-Object {$_ -notin $nativeTypes})
       if($native.Count){
-        [pscustomobject]@{Name='IeumOffice';Types=$native;Uri='ms-settings:defaultapps?registeredAppMachine=IeumOffice'}
+        [pscustomobject]@{Name='IeumOffice';Types=$native;Uri="ms-settings:defaultapps?registeredApp$scope=IeumOffice"}
       }
       if($extra.Count){
         [pscustomobject]@{Name=(Local-Label 'IeumOffice · search by extension|이음오피스 · 확장자 검색');Types=$extra;Uri='ms-settings:defaultapps'}
@@ -187,9 +202,10 @@ function Get-WingDefaultGroups($rows,$nativeTypes) {
 }
 function Get-WingDefaultReport($cfg) {
   $native=@()
-  $reg=Get-Item -LiteralPath 'HKLM:\Software\RegisteredApplications' -ErrorAction SilentlyContinue
+  $hive=if($IeumExe -like "$env:LOCALAPPDATA\*"){'HKCU:'}else{'HKLM:'}
+  $reg=Get-Item -LiteralPath "$hive\Software\RegisteredApplications" -ErrorAction SilentlyContinue
   if($reg -and $reg.GetValue('IeumOffice') -eq 'Software\IeumOffice\Capabilities'){
-    $cap=Get-Item -LiteralPath 'HKLM:\Software\IeumOffice\Capabilities\FileAssociations' -ErrorAction SilentlyContinue
+    $cap=Get-Item -LiteralPath "$hive\Software\IeumOffice\Capabilities\FileAssociations" -ErrorAction SilentlyContinue
     if($cap){$native=$cap.GetValueNames()}
   }
   $rows=@(Get-WingDefaultState $cfg)
@@ -204,16 +220,18 @@ function Set-WingDefaultReview($view,$report) {
   }else{
     (Local-Label '{0} of {1} set    ·    {2} remaining|{1}개 중 {0}개 연결됨    ·    {2}개 남음') -f ($report.Total-$report.Pending),$report.Total,$report.Pending
   }
-  $modern=Test-WingDefaultAutomationSupported
-  $view.Hint.Text=if($report.Pending -and !$modern){
+  $method=Get-WingDefaultMethod
+  $view.Hint.Text=if($report.Pending -and !$method){
     Local-Label 'Open Settings, select Choose default apps by file type, then recheck here.|설정 열기를 누르고 파일 형식별 기본 앱 선택에서 아래 확장자를 연결한 뒤 다시 확인하세요.'
+  }elseif($report.Pending -and $method -eq 'chooser'){
+    Local-Label 'Wing picks the listed apps in the app chooser of Windows, about a second for each type.|자동 연결을 누르면 Windows의 앱 선택 창에서 아래 형식을 차례로 지정합니다. 형식마다 약 1초 걸립니다.'
   }elseif($report.Pending){
     Local-Label 'Apply the listed defaults in Windows Settings. Switching away stops automatic selection.|자동 연결을 누르면 아래 형식의 기본 앱을 Windows 설정에서 변경합니다. 다른 창으로 전환하면 중지됩니다.'
   }elseif($report.Total){
     Local-Label 'All enabled file types now open in the selected apps.|사용 중인 파일 형식이 모두 지정한 앱에 연결됐습니다.'
   }else{Local-Label 'Enable folder and file associations in Wing settings.|Wing 설정에서 폴더와 파일 연결을 켜세요.'}
-  $view.AutoButton.Enabled=($modern -and $report.Pending -gt 0)
-  $view.AutoButton.Visible=$modern
+  $view.AutoButton.Enabled=($method -and $report.Pending -gt 0)
+  $view.AutoButton.Visible=[bool]$method
   $view.CloseButton.Text=if($report.Pending){Local-Label 'Later|나중에'}else{Local-Label 'Close|닫기'}
   for($i=0;$i -lt $view.Rows.Count;$i++){
     $item=$view.Rows[$i]
@@ -240,16 +258,21 @@ function New-WingDefaultReview {
   $summary.SetBounds(22,17,675,37);$form.Controls.Add($summary)
   $hint=New-Object Windows.Forms.Label
   $hint.SetBounds(24,58,675,48);$form.Controls.Add($hint)
-  $items=@(foreach($index in 0..3){
+  # IeumOffice may need two rows: one for this user and one for the whole PC.
+  $list=New-Object Windows.Forms.FlowLayoutPanel
+  $list.FlowDirection='TopDown';$list.WrapContents=$false;$list.AutoScroll=$true
+  $list.SetBounds(20,106,694,364);$form.Controls.Add($list)
+  $items=@(foreach($index in 0..4){
     $panel=New-Object Windows.Forms.Panel
-    $panel.SetBounds(22,(106+91*$index),676,87);$form.Controls.Add($panel)
+    $panel.AutoSize=$true;$panel.MinimumSize=[Drawing.Size]::new(672,56);$list.Controls.Add($panel)
     $name=New-Object Windows.Forms.Label
     $name.Font=[Drawing.Font]::new($form.Font,[Drawing.FontStyle]::Bold)
     $name.SetBounds(2,1,520,25);$panel.Controls.Add($name)
     $types=New-Object Windows.Forms.Label
-    $types.SetBounds(2,27,520,59);$panel.Controls.Add($types)
+    $types.AutoSize=$true;$types.MaximumSize=[Drawing.Size]::new(520,0)
+    $types.Location=[Drawing.Point]::new(2,27);$panel.Controls.Add($types)
     $link=New-Object Windows.Forms.Button
-    $link.SetBounds(535,12,136,37);$link.Text=Local-Label 'Open settings|설정 열기'
+    $link.SetBounds(530,6,136,37);$link.Text=Local-Label 'Open settings|설정 열기'
     $link.add_Click({
       if($this.Tag){
         try{Start-Process -FilePath $this.Tag}
@@ -273,8 +296,8 @@ function New-WingDefaultReview {
   $form.CancelButton=$close
   [pscustomobject]@{Form=$form;Summary=$summary;Hint=$hint;Rows=$items;Recheck=$again;CloseButton=$close;AutoButton=$auto}
 }
-function Show-WingDefaultReview($options,[switch]$FirstRun,[switch]$AutoDefaults) {
-  $run=$AutoDefaults.IsPresent -and (Test-WingDefaultAutomationSupported)
+function Show-WingDefaultReview($options,[switch]$FirstRun) {
+  $run=$false
   do{
     $issue=$null
     if($run){
@@ -315,7 +338,7 @@ function Show-Settings($existing){
   $title.Font=[Drawing.Font]::new('Segoe UI',17,[Drawing.FontStyle]::Bold)
   $title.SetBounds(23,17,620,42);$form.Controls.Add($title)
   $subtitle=New-Object Windows.Forms.Label
-  $subtitle.Text=Local-Label 'TXT and LOG use Notepad, Markdown uses IeumOffice when installed.|TXT·LOG는 WinRust 메모장으로, MD는 설치된 이음오피스로 연결합니다.'
+  $subtitle.Text=Local-Label 'Text, pictures and media open in Wing apps. Documents and Markdown open in IeumOffice when installed.|텍스트·사진·음악·영상은 Wing 앱으로, 문서와 MD는 설치된 이음오피스로 연결합니다.'
   $subtitle.SetBounds(25,65,610,30);$form.Controls.Add($subtitle)
   $checks=@{};$i=0
   foreach($key in $Labels.Keys){
@@ -327,9 +350,9 @@ function Show-Settings($existing){
     $form.Controls.Add($box);$checks[$key]=$box;$i++
   }
   $automatic=New-Object Windows.Forms.CheckBox
-  $automatic.Text=Local-Label 'Apply selected file associations in Windows Settings|선택한 기본 앱을 Windows 설정에서 자동 연결 (창 전환 시 중단)'
+  $automatic.Text=Local-Label 'Set Windows file defaults automatically during setup|설치할 때 지원하는 파일의 Windows 기본 앱 자동 변경'
   $automatic.SetBounds(25,473,615,27)
-  $canAuto=($Action -in 'configure','upgrade' -and (Test-WingDefaultAutomationSupported))
+  $canAuto=($Action -in 'configure','upgrade' -and [bool](Get-WingDefaultMethod))
   $automatic.Visible=$canAuto
   $automatic.Checked=$canAuto
   $form.Controls.Add($automatic)
@@ -369,10 +392,10 @@ function Show-Settings($existing){
   $form.Controls.Add($hint)
   try{
     if($form.ShowDialog() -ne 'OK'){if($Action -in 'configure','upgrade'){exit 2};return}
-    $autoRequested=($Action -in 'configure','upgrade' -and $automatic.Enabled -and $automatic.Checked)
     $c=@{layout=$layout}
     foreach($key in $Labels.Keys){$c[$key]=[string][int]($checks[$key].Checked -and $checks[$key].Enabled)}
+    if($canAuto){$c.defaults=if($automatic.Enabled -and $automatic.Checked){'auto'}else{'ask'}}
   }finally{$form.Dispose()}
   if($Action -in 'configure','upgrade'){Initialize-WingCloudNames}
-  Apply-Choices $c -AutoDefaults:$autoRequested
+  Apply-Choices $c
 }

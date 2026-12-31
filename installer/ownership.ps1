@@ -54,11 +54,12 @@ function Convert-WingSelection([string]$bits,[string]$layout){
   }
   return $c
 }
-function Apply-Choices($c,[switch]$AutoDefaults) {
+function Apply-Choices($c) {
   $install=$Action -in 'configure','upgrade'
   if(!$install){Assert-RegistrationFree $c}
-  Confirm-DefaultSwitch $c
   $previous=Read-Options
+  # Whether Wing may set the default apps of Windows: auto or ask.
+  if(!$c.defaults -and $previous.defaults){$c.defaults=$previous.defaults}
   $saved=if(Test-Path -LiteralPath $SettingsFile){[IO.File]::ReadAllText($SettingsFile)}
   if(!$install -and $c.associations -eq '1'){Save-Choices}
   # Keep the original receipt across an in-place settings change. Starting
@@ -76,14 +77,13 @@ function Apply-Choices($c,[switch]$AutoDefaults) {
         Assert-RegistrationFree $c
         if($c.associations -eq '1'){Save-Choices}
         Unregister-Apps $c
+        Restore-WingChoices $c
         if($c.associations -eq '1'){Register-Apps $c}
       }
       Save-WingReport $script:SessionResult
-      $pending=Join-Path $HomeDir 'defaults-once'
-      if($AutoDefaults -and $c.associations -eq '1'){Write-WingText $pending (Get-Scope)}
-      else{[IO.File]::Delete($pending)}
     }else{
       Unregister-Apps $c
+      Restore-WingChoices $c
       if($c.associations -eq '1'){Register-Apps $c}
     }
   }catch{
@@ -104,7 +104,7 @@ function Apply-Choices($c,[switch]$AutoDefaults) {
   # A declined or unavailable Settings page must not undo a successful install.
   if($c.associations -eq '1' -and ($Action -eq 'configure' -or $previous.associations -ne '1' -or
       @('note','photo','media').Where({$c[$_] -eq '1' -and $previous[$_] -ne '1'}).Count)){
-    try{Show-WingDefaultReview $c -FirstRun -AutoDefaults:$AutoDefaults}
+    try{Show-WingDefaultReview $c -FirstRun}
     catch{
       Add-Type -AssemblyName System.Windows.Forms
       [void][Windows.Forms.MessageBox]::Show((Local-Label 'Wing is installed. Run aw defaults to review file types.|Wing이 설치됐습니다. aw defaults로 기본 앱을 다시 확인하세요.'),'Achmage Wing')
