@@ -24,8 +24,11 @@ function Read-Mode {
 function Save-Power([string]$Path,[string]$Value){
   [void][IO.Directory]::CreateDirectory($HomeDir)
   $tmp=$Path+'.'+[guid]::NewGuid().ToString('N')
-  [IO.File]::WriteAllText($tmp,$Value,[Text.UTF8Encoding]::new($false))
+  $bytes=[Text.UTF8Encoding]::new($false).GetBytes($Value)
   try{
+    # On the disk before it replaces the last one, in case the power goes.
+    $stream=[IO.File]::Create($tmp)
+    try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
     if([IO.File]::Exists($Path)){[IO.File]::Replace($tmp,$Path,$Path+'.previous',$true)}
     else{[IO.File]::Move($tmp,$Path)}
   }finally{if([IO.File]::Exists($tmp)){[IO.File]::Delete($tmp)}}
@@ -43,9 +46,9 @@ function Set-Overlay([bool]$On){
   # No command, key, previous data or path is read from the user journal.
   $saved=@()
   if([IO.File]::Exists($Journal)){
-    $receipt=[IO.File]::ReadAllText($Journal)|ConvertFrom-Json
-    if($receipt.schema -ne 1 -or @($receipt.names|Where-Object {$_ -notin $Names}).Count){throw 'Invalid overlay receipt'}
-    $saved=@($receipt.names)
+    # After a power cut it can be unreadable. Then nothing is known, and nothing is put back.
+    try{$receipt=[IO.File]::ReadAllText($Journal)|ConvertFrom-Json}catch{$receipt=$null}
+    if($receipt.schema -eq 1){$saved=@($receipt.names|Where-Object {$_ -in $Names})}
   }
   $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Shadow,$true)
   try{

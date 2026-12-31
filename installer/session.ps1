@@ -148,12 +148,9 @@ function Start-Session($c){
     Invoke-WingPart $report shell {Sync-WingShellRoutes ($c.associations -eq '1' -and $c.files -eq '1')}
     Invoke-WingPart $report shortcuts {Sync-WingVicinae $c}
   }else{
-    $last=Join-Path $HomeDir 'session-report.json'
-    if(Test-Path -LiteralPath $last){
-      $prev=[IO.File]::ReadAllText($last)|ConvertFrom-Json
-      foreach($key in 'folders','shell','shortcuts','apps','machine','defaults','search'){
-        if($prev.$key){$report[$key]=$prev.$key}
-      }
+    $prev=Read-WingRecord (Join-Path $HomeDir 'session-report.json')
+    foreach($key in 'folders','shell','shortcuts','apps','machine','defaults','search'){
+      if($prev.$key){$report[$key]=$prev.$key}
     }
   }
   Save-WingReport $report
@@ -162,10 +159,8 @@ function Save-WingReport($report){
   Write-WingText (Join-Path $HomeDir 'session-report.json') ($report|ConvertTo-Json -Compress)
 }
 function Invoke-WingHeal {
-  $state=Join-Path $HomeDir 'session-active.json'
-  if(!(Test-Path -LiteralPath $state)){return}
-  $ticket=[IO.File]::ReadAllText($state)|ConvertFrom-Json
-  if($ticket.scope -eq (Get-Scope) -and $ticket.session -eq [Diagnostics.Process]::GetCurrentProcess().SessionId){Start-Session $cfg}
+  $ticket=Read-WingRecord (Join-Path $HomeDir 'session-active.json')
+  if($ticket -and $ticket.scope -eq (Get-Scope) -and $ticket.session -eq [Diagnostics.Process]::GetCurrentProcess().SessionId){Start-Session $cfg}
 }
 # What an administrator approves once. Another program in the place of Task Manager is left alone.
 function Test-WingApprovalOpen($c) {
@@ -204,11 +199,8 @@ function Repair-WingSession {
 # The part of setup that involves the user.
 function Complete-WingInstall {
   $report=[ordered]@{}
-  $previous=Join-Path $HomeDir 'session-report.json'
-  if(Test-Path -LiteralPath $previous){
-    $saved=[IO.File]::ReadAllText($previous)|ConvertFrom-Json
-    foreach($entry in $saved.psobject.Properties){$report[$entry.Name]=$entry.Value}
-  }
+  $saved=Read-WingRecord (Join-Path $HomeDir 'session-report.json')
+  if($saved){foreach($entry in $saved.psobject.Properties){$report[$entry.Name]=$entry.Value}}
   # The approval comes first, while the user is still looking at setup. Without it, everything
   # that needs no administrator is set up all the same.
   $problem=$null

@@ -39,8 +39,8 @@ $TypeReceipt=Join-Path $HomeDir 'default-apps-before.json'
 $ChoiceReceipt=Join-Path $HomeDir 'default-apps-set.json'
 # An earlier app that did not exist is null. 1.4.0 and 1.5.0 saved {} in its place.
 function Read-WingReceipt([string]$file){
-  if(![IO.File]::Exists($file)){return @{}}
-  $map=[IO.File]::ReadAllText($file)|ConvertFrom-WingJson
+  $map=Read-WingRecord $file -Map
+  if(!$map){return @{}}
   foreach($name in @($map.Keys)){if($map[$name] -isnot [string]){$map[$name]=$null}}
   $map
 }
@@ -139,7 +139,7 @@ function Clear-NameIndex {
 }
 # Files that Wing made, one pattern for each folder. Settings of its apps and unknown files stay.
 $WingRecords=[ordered]@{
-  ''='^(health|session-(report|active)|login-samples|explorer-(trend|guard|live)|ram-guard|benchmark|care-dropbox-last|memory-(decision|request)|stacked-lab-state)\.json$|^(maintenance(\.old)?|keys)\.log$|^(maintenance\.paused|handoff\.pending|care\.lock|care-dropbox\.enabled|search-pending|defaults-once|power-mode(\.previous)?|power\.lock|setup-error\.txt)$'
+  ''='^(health|session-(report|active)|login-samples|explorer-(trend|guard|live)|ram-guard|benchmark|care-dropbox-last|memory-(decision|request)|stacked-lab-state)\.json$|^(maintenance(\.old)?|keys)\.log$|^(maintenance\.paused|handoff\.pending|care\.lock|care-dropbox\.enabled|search-pending|defaults-once|power-mode(\.previous)?|power-user\.json\.previous|power\.lock|setup-error\.txt)$'
   'history'='^(raw-\d{4}|hour-\d{3}|summary|live|baseline|auto-baseline|after-boot|explorer-live)\.json$'
   'benchmarks'='^\d+\.json$'
   'files'='^(rustyfiles\.log|foldersizes\.bin|gpu-device-ms)$'
@@ -155,12 +155,15 @@ function Clear-WingRecords($records=$WingRecords) {
     if($name){Clear-WingEmpty $folder}
   }
 }
+# Windows does not delete the working folder of a running program. Empty, it is in nobody's way.
+function Remove-WingEmpty([string]$folder) {
+  if([IO.Directory]::Exists($folder) -and ![IO.Directory]::GetFileSystemEntries($folder).Length){try{[IO.Directory]::Delete($folder)}catch{}}
+}
 function Clear-WingEmpty([string]$folder) {
-  foreach($sub in @(Get-ChildItem -LiteralPath $folder -Directory -Force -Recurse|Sort-Object {$_.FullName.Length} -Descending|ForEach-Object FullName)+$folder){
-    if([IO.Directory]::Exists($sub) -and ![IO.Directory]::GetFileSystemEntries($sub).Length){[IO.Directory]::Delete($sub)}
-  }
+  foreach($sub in @(Get-ChildItem -LiteralPath $folder -Directory -Force -Recurse|Sort-Object {$_.FullName.Length} -Descending|ForEach-Object FullName)+$folder){Remove-WingEmpty $sub}
 }
 # The last step of a removal. With $all, the settings of the taskbar, file manager and Argus go too.
+# setup.log stays, because a setup that fails takes this way back as well. Uninstall.exe deletes it.
 function Clear-WingHome([bool]$all) {
   if($all){
     foreach($name in 'smooth','files','argus'){
@@ -170,11 +173,7 @@ function Clear-WingHome([bool]$all) {
       }
     }
   }
-  $log=Join-Path $HomeDir 'setup.log'
-  if([IO.File]::Exists($log)){[IO.File]::Delete($log)}
-  foreach($folder in $HomeDir,(Split-Path $HomeDir -Parent)){
-    if([IO.Directory]::Exists($folder) -and ![IO.Directory]::GetFileSystemEntries($folder).Length){[IO.Directory]::Delete($folder)}
-  }
+  foreach($folder in $HomeDir,(Split-Path $HomeDir -Parent)){Remove-WingEmpty $folder}
 }
 function Remove-Integrations {
   Write-WingStep 'Restoring the earlier desktop.|이전 바탕 화면으로 되돌립니다.'
@@ -204,8 +203,9 @@ function Remove-Integrations {
   $cloudMarker=Join-Path $HomeDir 'wing-cloud-11.json'
   $cloudSettings=Join-Path $HomeDir 'files\settings.toml'
   if([IO.File]::Exists($cloudMarker)){
-    $line=([IO.File]::ReadAllText($cloudMarker)|ConvertFrom-Json).line
-    if([IO.File]::Exists($cloudSettings) -and $line -ceq ("index_clouds = ['"+(Join-Path $env:USERPROFILE 'Dropbox')+"']")){
+    # Wing writes no other line than this one, so its record need not be readable.
+    $line="index_clouds = ['"+(Join-Path $env:USERPROFILE 'Dropbox')+"']"
+    if([IO.File]::Exists($cloudSettings)){
       $text=[IO.File]::ReadAllText($cloudSettings)
       if(($text -split '\r?\n') -ccontains $line){Write-WingText $cloudSettings ($text.Replace($line,'index_clouds = []'))}
     }
@@ -238,8 +238,7 @@ function Remove-WingDefault([string]$keyPath){
 }
 function Get-OldFolderCommand { '"'+$Bar+'" --wing files "%1\."' }
 function Get-FolderCommand { '"'+(Join-Path $Root 'launchers\Wing Files.exe')+'" "%1\."' }
-function Repair-WingFolders($receipt){
-  $saved=[IO.File]::ReadAllText($receipt)|ConvertFrom-Json
+function Repair-WingFolders($receipt,$saved){
   $current=Get-FolderCommand
   if($saved.command -cnotin @($current,(Get-OldFolderCommand))){throw 'Unexpected folder ownership'}
   $base=Get-FolderBase
@@ -270,13 +269,21 @@ function Set-WingFolders($c) {
   if($c.associations -ne '1' -or $c.files -ne '1'){Undo-WingFolders;return}
   if(!(Test-Path -LiteralPath "$Root\launchers\Wing Files.exe" -PathType Leaf) -or !(Test-Path -LiteralPath "$Root\files\rustyfiles.exe" -PathType Leaf)){throw 'Missing Wing folder handler'}
   $receipt=Join-Path $HomeDir 'folder-owner.json'
-  if(Test-Path -LiteralPath $receipt){Repair-WingFolders $receipt;return}
+  $saved=Read-WingRecord $receipt
+  if($saved){Repair-WingFolders $receipt $saved;return}
+  $command=Get-FolderCommand
   $base=Get-FolderBase
   $owned=@()
   foreach($cls in 'Directory','Drive'){
     $path="$base\$cls\shell"
     $key=Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
     $before=if($key){$key.GetValue('',$null)}else{$null}
+    $mine=Get-Item -LiteralPath "$path\open\command" -ErrorAction SilentlyContinue
+    if($mine -and $mine.GetValue('') -cin @($command,(Get-OldFolderCommand))){
+      # Our own entry whose record is lost. What was there before is no longer known.
+      $owned+=[ordered]@{class=$cls;hadDefault=$false;before=$null;hadShell=$false;hadClass=$false}
+      continue
+    }
     if($before -and $before -notin 'none','open'){continue}
     if(Test-Path -LiteralPath "$path\open"){continue}
     $machine=Get-Item -LiteralPath "HKLM:\Software\Classes\$cls\shell" -ErrorAction SilentlyContinue
@@ -284,7 +291,6 @@ function Set-WingFolders($c) {
     $owned+=[ordered]@{class=$cls;hadDefault=($null -ne $before);before=$before;hadShell=($null -ne $key);hadClass=(Test-Path -LiteralPath "$base\$cls")}
   }
   if(!$owned.Count){return}
-  $command=Get-FolderCommand
   Write-WingText $receipt (@{command=$command;entries=$owned}|ConvertTo-Json -Depth 4 -Compress)
   try{
     foreach($row in $owned){
@@ -296,32 +302,34 @@ function Set-WingFolders($c) {
     Notify-WingShell
   }catch{Undo-WingFolders;throw}
 }
+# The exact command says what belongs to Wing. The record only adds what was there before.
 function Undo-WingFolders {
   $receipt=Join-Path $HomeDir 'folder-owner.json'
-  if(!(Test-Path -LiteralPath $receipt)){return}
-  $saved=[IO.File]::ReadAllText($receipt)|ConvertFrom-Json
-  if($saved.command -cnotin @((Get-FolderCommand),(Get-OldFolderCommand))){throw 'Unrecognized folder owner receipt'}
+  $saved=Read-WingRecord $receipt
+  $ours=@((Get-FolderCommand),(Get-OldFolderCommand))
   $base=Get-FolderBase
-  foreach($row in $saved.entries){
-    # 1.4.0 and 1.5.0 saved {} for a value that did not exist. As text it is empty.
-    if($row.class -cnotin 'Directory','Drive' -or [string]$row.before -notin '','none','open'){throw 'Invalid folder receipt'}
-    $path="$base\$($row.class)\shell"
+  $changed=$false
+  foreach($cls in 'Directory','Drive'){
+    $path="$base\$cls\shell"
     $cmd=Get-Item -LiteralPath "$path\open\command" -ErrorAction SilentlyContinue
-    if(!$cmd -or $cmd.GetValue('') -cne $saved.command){continue}
+    if(!$cmd -or $cmd.GetValue('') -cnotin $ours){continue}
+    $changed=$true
+    $row=@($saved.entries|Where-Object {$_.class -ceq $cls})[0]
     $key=Get-Item -LiteralPath $path
     if($key.GetValue('') -ceq 'open'){
-      if($row.hadDefault){Set-Item -LiteralPath $path -Value ([string]$row.before)}
+      # 1.4.0 and 1.5.0 saved {} for a value that did not exist. As text it is empty.
+      if($row.hadDefault -and [string]$row.before -in '','none','open'){Set-Item -LiteralPath $path -Value ([string]$row.before)}
       else{ Remove-WingDefault $path }
     }
     Remove-WingDefault "$path\open\command"
     $prune=@("$path\open\command","$path\open")
     if(!$row.hadShell){$prune+=$path}
-    if(!$row.hadClass){$prune+="$base\$($row.class)"}
+    if(!$row.hadClass){$prune+="$base\$cls"}
     foreach($leaf in $prune){
       $k=Get-Item -LiteralPath $leaf -ErrorAction SilentlyContinue
       if($k -and !$k.SubKeyCount -and !$k.ValueCount){Remove-Item -LiteralPath $leaf -Confirm:$false}
     }
   }
-  [IO.File]::Delete($receipt)
-  Notify-WingShell
+  if([IO.File]::Exists($receipt)){[IO.File]::Delete($receipt)}
+  if($changed){Notify-WingShell}
 }

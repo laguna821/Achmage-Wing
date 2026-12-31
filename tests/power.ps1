@@ -24,6 +24,13 @@ try{
   Set-Overlay $false
   if(($key.GetValue($Names[0]) -join ',') -ne '1,0,0,0' -or ($key.GetValue($Names[1]) -join ',') -ne '1,2,3' -or
     ($key.GetValue($Names[2]) -join ',') -ne '2,0,0,0' -or $key.GetValueKind($Names[3]) -ne 'DWord'){throw 'Overlay restore'}
+  foreach($damage in (([string][char]0)*40),'{"schema":1,'){
+    Set-Overlay $true
+    [IO.File]::WriteAllText($Journal,$damage)
+    Set-Overlay $false
+    if([IO.File]::Exists($Journal)){throw 'Damaged overlay receipt'}
+    $key.SetValue($Names[0],[byte[]](1,0,0,0))
+  }
   $script:calls=@()
   function Invoke-PowerSetup($vendor,$edge){$script:calls+=("$vendor $edge")}
   Update-Power 'extreme' $true

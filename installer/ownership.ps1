@@ -26,10 +26,10 @@ function Add-WingPath {
 }
 function Remove-WingPath {
   if(!(Test-Path -LiteralPath $PathReceipt)){return}
-  $record=[IO.File]::ReadAllText($PathReceipt)|ConvertFrom-Json
-  if($record.root -ne $Root){return}
+  $record=Read-WingRecord $PathReceipt
+  if($record -and $record.root -ne $Root){return}
   $value=Get-UserPath
-  if($value -ceq $record.installed){$next=$record.original}
+  if($record -and $value -ceq $record.installed){$next=$record.original}
   elseif(($value -split ';') -contains $Root){$next=(($value -split ';')|Where-Object {$_ -ne $Root}) -join ';'}
   else{$next=$value}
   if($value -cne $next){Set-UserPath $next}

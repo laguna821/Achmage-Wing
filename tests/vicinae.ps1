@@ -9,6 +9,7 @@ function Get-VicinaeFiles {
   @{links=$Root;explorer="$Root\File Explorer.lnk";config="$Root\settings.json";voice="$Root\apps.json";installed=$true;receipt="$Root\receipt.json"}
 }
 function Write-WingText($Target,$Text){[IO.File]::WriteAllText($Target,$Text)}
+function Write-WingStep($text){}
 function Assert-Vicinae($ok,$msg){if(!$ok){throw $msg};"$msg OK"}
 $p=Get-VicinaeFiles
 [void][IO.Directory]::CreateDirectory($Root)
@@ -56,6 +57,16 @@ try{
   Assert-Vicinae ($map['사진'] -eq 'personal viewer.lnk' -and $map['파일탐색기'] -eq $p.explorer) 'Preserve later choices and restore Explorer'
   Assert-Vicinae ($raw -ceq [IO.File]::ReadAllText($p.config)) 'Original JSONC restored'
   Assert-Vicinae (!(Test-Path $p.receipt) -and !(Get-ChildItem $Root -Filter '*.lnk')) 'Owned links and receipt removed'
+  foreach($damage in (([string][char]0)*40),'{"root":"C:'){
+    Sync-WingVicinae $c
+    Write-WingText $p.receipt $damage
+    Sync-WingVicinae $c
+    Assert-Vicinae ([IO.File]::ReadAllText($p.receipt)|ConvertFrom-WingJson).root 'Damaged receipt written anew'
+    Write-WingText $p.receipt $damage
+    Sync-WingVicinae @{}
+    Assert-Vicinae (!(Test-Path $p.receipt) -and !(Get-ChildItem $Root -Filter '*.lnk')) 'Owned links removed without a receipt'
+    Write-WingText $p.config $raw
+  }
   $raw='{"providers":{"applications":{"entrypoints":{"win32:aumid:microsoft.windows.explorer":{"enabled":true,"alias":"personal"}}}}}'
   Write-WingText $p.config $raw
   Sync-WingVicinae $c

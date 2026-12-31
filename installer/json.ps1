@@ -1,3 +1,15 @@
+# A power cut can leave zeros or half a file in the place of a record. That must not stop anything:
+# Wing knows its own entries by their exact values and writes the record anew. -Map is for names
+# that Windows PowerShell 5.1 cannot tell apart, such as .Z and .z.
+function Read-WingRecord([string]$file,[switch]$Map){
+  if(![IO.File]::Exists($file)){return}
+  if($Map -and $PSVersionTable.PSVersion.Major -le 5){Initialize-WingJson}
+  $text=[IO.File]::ReadAllText($file)
+  try{$record=if($Map){$text|ConvertFrom-WingJson}else{$text|ConvertFrom-Json}}catch{$record=$null}
+  if($record -is [Management.Automation.PSCustomObject] -or $record -is [Collections.IDictionary]){return $record}
+  $name=[IO.Path]::GetFileName($file)
+  Write-WingStep "A damaged record is not used: $name|손상된 기록은 쓰지 않고 계속합니다: $name"
+}
 # Keep comments and whitespace outside the entrypoints object on Windows PowerShell 5.1.
 function Initialize-WingJson {
   if('Wing.Json' -as [type]){return}

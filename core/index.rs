@@ -107,8 +107,8 @@ pub fn ask(root: &Path, home: &Path, cfg: &Options, q: &str) -> Result<String, S
                     detach_output();
                     let mut cmd = Command::new(&exe);
                     environment(&mut cmd, home, cfg);
-                    cmd.arg("--no-window")
-                        .current_dir(root)
+                    crate::place::at_home(&mut cmd)
+                        .arg("--no-window")
                         .stdin(std::process::Stdio::null())
                         .stdout(std::process::Stdio::null())
                         .stderr(std::process::Stdio::null())
