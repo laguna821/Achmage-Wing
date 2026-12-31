@@ -111,8 +111,11 @@ function Get-WingTaskManagerState {
   $label=if($present){if($ours){'Argus (Wing)'}else{'Argus (external)'}}elseif($handler){'other or incomplete'}else{'Windows'}
   [pscustomobject]@{Owner=$owner;Route=$ours;Service=$managed;Ready=$present;Folder=$path;Label=$label;Conflict=([bool]$handler -and !$matchesRoute)}
 }
-# An Argus of an earlier version behind Ctrl+Alt+Del, or one without its service. Wing installed it,
-# so Wing replaces it, and that takes an approval.
+# Wing can own the Task Manager route while another installation owns the service.
+function Test-WingSeparateService($state) {
+  $state.Route -and !$state.Service -and [bool](Get-Service -Name ArgusPrivileged -ErrorAction SilentlyContinue)
+}
+# An old UI behind Ctrl+Alt+Del or a missing service still needs attention.
 function Test-WingTaskManagerOld($state) {
   $state.Ready -and $state.Route -and
     (!(Get-Service -Name ArgusPrivileged -ErrorAction SilentlyContinue) -or
@@ -151,9 +154,13 @@ function Sync-WingMachine([bool]$Maintenance,[bool]$Argus,[ValidateSet('keep','v
   $state=Get-WingTaskManagerState
   $keeper=if($Maintenance -and !(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue)){'install'}else{'skip'}
   $route='keep'
-  $left=22
+  $left=$null
   if($Argus){
-    if(!$state.Conflict -and (!$state.Ready -or (Test-WingTaskManagerOld $state))){$route='enable';$left=31}
+    if($state.Conflict){$left=22}
+    elseif(!$state.Ready){$route='enable'}
+    elseif(Test-WingTaskManagerOld $state){
+      if(Test-WingSeparateService $state){$left=23}else{$route='enable'}
+    }
   }elseif($state.Route -or $state.Service){$route='restore'}
   if($keeper -ne 'skip' -or $route -ne 'keep' -or $Vendor -ne 'keep' -or $Edge -ne 'keep'){
     $exe=Join-Path $Root 'wing-setup.exe'
@@ -173,10 +180,9 @@ function Sync-WingMachine([bool]$Maintenance,[bool]$Argus,[ValidateSet('keep','v
     $state=Get-WingTaskManagerState
   }
   if($Maintenance -and !(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue)){throw (Local-Label 'The Wing service was not installed.|Wing 서비스가 설치되지 않았습니다.')}
-  if($Argus -and !$state.Ready){
-    if($left -eq 31){throw (Get-WingSetupProblem $left)}
-    return $left
-  }
+  # A pre-existing launcher can still be present when the update was declined by the helper.
+  if($Argus -and $left){return $left}
+  if($Argus -and !$state.Ready){throw (Get-WingSetupProblem 31)}
   if(!$Argus -and ($state.Route -or $state.Service)){throw (Local-Label 'The Windows Task Manager is not restored yet.|Windows 작업 관리자를 아직 되돌리지 못했습니다.')}
 }
 # The one step of setup that needs an administrator.

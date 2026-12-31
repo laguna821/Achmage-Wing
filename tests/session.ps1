@@ -157,6 +157,13 @@ try{
   function Test-WingTaskManagerOld($state){$old}
   $old=$true
   Assert-Session ((Invoke-Repair) -eq 'admin,search|1') 'repair does not ask for the newer Argus'
+  Assert-Session ((Read-Result).machine -eq 'pending') 'the old Argus is still pending after approval'
+  & {
+    function Get-WingTaskManagerState {@{Ready=$true;Route=$true;Service=$false;Conflict=$false}}
+    function Get-Service($Name,$ErrorAction){$true}
+    Assert-Session (!(Test-WingApprovalOpen $cfg)) 'repair cannot replace a separately installed service'
+    Assert-Session ((Get-WingMachineResult $cfg) -eq 'pending') 'an external old service is not up to date'
+  }
   $old=$false
   $approved=$false;$Action='start'
   Assert-Session ((Invoke-Repair) -eq '|0') 'signing in must not ask for an approval'

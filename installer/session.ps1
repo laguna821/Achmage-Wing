@@ -165,12 +165,17 @@ function Invoke-WingHeal {
 # What an administrator approves once. Another program in the place of Task Manager is left alone.
 function Test-WingApprovalOpen($c) {
   $task=Get-WingTaskManagerState
-  ($c.argus -eq '1' -and !$task.Conflict -and (!$task.Ready -or (Test-WingTaskManagerOld $task))) -or
+  ($c.argus -eq '1' -and !$task.Conflict -and (!$task.Ready -or
+    ((Test-WingTaskManagerOld $task) -and !(Test-WingSeparateService $task)))) -or
     ((Test-WingSearch $c) -and !(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue))
 }
 # Another program that keeps Task Manager is no failure. Wing Check shows it.
 function Get-WingMachineResult($c) {
-  if($c.argus -eq '1' -and !(Get-WingTaskManagerState).Ready){'pending'}else{'ready'}
+  if($c.argus -eq '1'){
+    $task=Get-WingTaskManagerState
+    if(!$task.Ready -or (Test-WingTaskManagerOld $task)){return 'pending'}
+  }
+  'ready'
 }
 function Connect-WingSearch($report) {
   if(!(Test-WingSearch $cfg) -or !(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue)){return}

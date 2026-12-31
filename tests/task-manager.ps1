@@ -67,6 +67,18 @@ try{
   foreach($script:code in 21,22,23){
     Assert-TestCase ((Sync-WingMachine $false $true) -eq $script:code) "What was left alone counts as a failure: $script:code"
   }
+  & {
+    $script:state20.Ready=$true;$script:state20.Route=$true;$script:state20.Service=$false
+    $script:code=23
+    function Get-Service($Name,$ErrorAction){$Name -eq 'ArgusPrivileged'}
+    function Get-WingSha256($path){if($path -like 'protected*'){'old'}else{'good'}}
+    $count=$script:calls.Count
+    Assert-TestCase ((Sync-WingMachine $false $true) -eq 23) 'A ready route hid the independent outdated service'
+    Assert-TestCase ($count -eq $script:calls.Count) 'Asked to update an external service'
+    $script:state20.Service=$true
+    Assert-TestCase ((Sync-WingMachine $false $true) -eq 23) 'The approval reported a conflict but the old UI still exists'
+    $script:state20.Ready=$false;$script:state20.Route=$false;$script:state20.Service=$false
+  }
   $script:code=0;$script:calls=@('','','')
   $script:ha='changed'
   try{Sync-WingMachine $false $true;throw 'Missed integrity mismatch'}catch{if($_.Exception.Message -ne (Get-WingSetupProblem 13)){throw}}

@@ -104,8 +104,12 @@ internal static class WingSetup {
             Save(ServiceOwner, sid);
         }
         try {
-            if (File.ReadAllText(Path.Combine(Protected, "owner.sid")).Trim() != sid)
+            string owner = File.ReadAllText(Path.Combine(Protected, "owner.sid")).Trim();
+            if (owner != sid) {
+                // A confirmed external owner is a conflict. Unreadable or invalid records still fail.
+                if (!fresh && installedBy == "" && enabledBy == "" && OtherAccount(owner, sid)) return 21;
                 throw new UnauthorizedAccessException();
+            }
             if (!Matches(Path.Combine(Protected, "argus-service.exe"), ArgusHash)) {
                 if (Read(Receipt, ServiceOwner) != sid) return 23;
                 Run(exe, "--argus-service-manage update " + sid);
@@ -202,6 +206,12 @@ internal static class WingSetup {
     // IsAccountSid is false for a work or school account (Microsoft Entra ID).
     static bool Person(SecurityIdentifier user) {
         return user.IsAccountSid() || user.Value.StartsWith("S-1-12-1-", StringComparison.Ordinal);
+    }
+    internal static bool OtherAccount(string text, string sid) {
+        try {
+            var user = new SecurityIdentifier(text);
+            return user.Value == text && user.Value != sid && Person(user);
+        } catch (ArgumentException) { return false; }
     }
     static void SetDvr(bool on, string sid) {
         const string owner = "PowerAMD";
