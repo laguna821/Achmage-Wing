@@ -4,6 +4,8 @@ Every folder, menu and registry path of the script is replaced by one that belon
 The stand-in only writes down how it was called and returns the exit code that a case asks for, so
 all paths through setup and removal can run: also the ones that need something to go wrong.
 """
+from contextlib import contextmanager
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -39,7 +41,7 @@ static class Stub {
     // What wing.ps1 does in this step. tests/rollback.ps1 covers the script itself.
     if (a[0] == "stage") {
       if (Directory.Exists(live + ".wing-backup")) Directory.Delete(live + ".wing-backup", true);
-      if (Directory.Exists(live) && !File.Exists(Path.Combine(live, "inventory.json"))) Directory.Move(live, live + ".wing-left-1");
+      if (Directory.Exists(live) && Directory.GetFileSystemEntries(live).Length > 0 && !File.Exists(Path.Combine(live, "inventory.json"))) Directory.Move(live, live + ".wing-left-1");
     }
     return 0;
   }
@@ -80,6 +82,9 @@ class Sandbox:
         asked = "  System::Call 'kernel32::CloseHandle(p r3)'\n"
         assert text.count(asked) == 1
         text = text.replace(asked, asked + "  ReadEnvStr $4 WING_TEST_TOKEN\n")
+        # Ten seconds for each folder that does not move are too long here.
+        assert text.count("${ForEach} $9 1 40 + 1") == 1
+        text = text.replace("${ForEach} $9 1 40 + 1", "${ForEach} $9 1 4 + 1")
         (root / "installer/Wing.nsi").write_text(text, encoding="utf-8")
         source = root / "stub.cs"
         source.write_text(STUB.replace("@VERSION@", version), encoding="utf-8-sig")
@@ -124,6 +129,17 @@ class Sandbox:
     def folder(self, suffix):
         return self.live.with_name(self.live.name + suffix)
 
+    @contextmanager
+    def app_in_folder(self):
+        """An app that the taskbar opened. It has the installation folder as its working folder."""
+        with subprocess.Popen(["ping", "-n", "120", "127.0.0.1"], cwd=self.live, stdout=subprocess.PIPE) as app:
+            # A program takes its working folder while it starts, not before. Its first line shows that it has.
+            app.stdout.readline()
+            try:
+                yield
+            finally:
+                app.kill()
+
     def clean(self):
         for path in (self.home / "Local", self.home / "Menu"):
             shutil.rmtree(path, ignore_errors=True)
@@ -163,6 +179,40 @@ def main():
             check(label + ": other folders", others, sorted(leftovers))
 
         try:
+            label = "same name in a backup and an interrupted installation"
+            box.install(old)
+            backup = box.folder(".wing-backup")
+            box.live.rename(backup)
+            (backup / "notes").mkdir()
+            (backup / "notes/mine.txt").write_text("before")
+            (box.live / "notes").mkdir(parents=True)
+            (box.live / "notes/mine.txt").write_text("after")
+            (backup / "mine.txt").write_text("older")
+            (box.live / "mine.txt").write_text("newer")
+            check(label, box.install(exits="install=1"), (1, calls(new, "stage", "install", "recover") + calls(old, "start")))
+            saved = box.folder(".wing-left-1")
+            check(label + ": root copies", [(d / "mine.txt").read_text() for d in (box.live, saved)], ["older", "newer"])
+            check(label + ": nested copies", [(d / "notes/mine.txt").read_text() for d in (box.live, saved)], ["before", "after"])
+            state(label, old, leftovers=[".wing-left-1"])
+            box.clean()
+
+            label = "a locked inventory stops the move before any other file leaves"
+            box.install(old)
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.FindFirstChangeNotificationW.restype = ctypes.c_void_p
+            with box.app_in_folder(), (box.live / "inventory.json").open("rb"):
+                # FILE_NOTIFY_CHANGE_FILE_NAME catches a move even if rollback puts the file back.
+                handle = ctypes.c_void_p(kernel.FindFirstChangeNotificationW(str(box.live), True, 1))
+                if handle.value in (None, ctypes.c_void_p(-1).value):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                try:
+                    check(label, box.install(), (1, calls(new, "stage") + calls(old, "start")))
+                    check(label + ": no move", kernel.WaitForSingleObject(handle, 0), 258)
+                finally:
+                    kernel.FindCloseChangeNotification(handle)
+            check(label + ": old launcher", (box.live / "aw.exe").is_file(), True)
+            box.clean()
+
             label = "started as administrator"
             check(label, box.install(token="2"), (1603, []))
             state(label, None)
@@ -200,9 +250,60 @@ def main():
 
             box.install(old)
             box.live.rename(box.folder(".wing-backup"))
+            label = "after an upgrade that stopped between two renames, one that cannot connect"
+            check(label, box.install(exits="install=1"), (1, calls(new, "stage", "install", "recover") + calls(old, "start")))
+            state(label, old)
+            box.live.rename(box.folder(".wing-backup"))
             label = "after an upgrade that stopped between two renames"
             check(label, box.install(), (0, calls(new, "stage", "install", "finish", "retire")))
             state(label, new, leftovers=[".wing-backup"])
+            box.clean()
+
+            box.install(old)
+            box.folder(".wing-backup").mkdir()
+            for name in ("inventory.json", "aw.exe"):
+                (box.live / name).rename(box.folder(".wing-backup") / name)
+            label = "after an upgrade that stopped while the old files went out, one that cannot connect"
+            check(label, box.install(exits="install=1"), (1, calls(new, "stage", "install", "recover") + calls(old, "start")))
+            state(label, old)
+            box.clean()
+
+            box.install(old)
+            with box.app_in_folder():
+                label = "an upgrade that cannot connect, with an app in the folder"
+                check(label, box.install(exits="install=1"), (1, calls(new, "stage", "install", "recover") + calls(old, "start")))
+                state(label, old)
+                label = "an upgrade with an app in the folder"
+                check(label, box.install(), (0, calls(new, "stage", "install", "finish", "retire")))
+                state(label, new, leftovers=[".wing-backup"])
+                check(label + ": no file of the old version", (box.live / f"only-{old}.txt").exists(), False)
+                check(label + ": old copy", (box.folder(".wing-backup") / f"only-{old}.txt").exists(), True)
+                label = "an app in the folder and a stop halfway"
+                shutil.rmtree(box.folder(".wing-backup"))
+                box.folder(".wing-backup").mkdir()
+                for path in list(box.live.iterdir()):
+                    path.rename(box.folder(".wing-backup") / path.name)
+                check(label, box.install(), (0, calls(new, "stage", "install", "finish", "retire")))
+                state(label, new, leftovers=[".wing-backup"])
+                shutil.rmtree(box.folder(".wing-backup"))
+                label = "removal with an app in the folder"
+                check(label, box.remove(), (0, calls(new, "unregister")))
+                check(label + ": files", list(box.live.iterdir()), [])
+                check(label + ": Installed apps", box.registered(), None)
+                label = "and the next setup after it"
+                check(label, box.install(), (0, calls(new, "stage", "install", "finish")))
+                state(label, new)
+            box.clean()
+
+            box.install(old)
+            with open(box.live / "bar/smooth.exe", "rb"):
+                label = "a file in use"
+                check(label, box.install(), (1, calls(new, "stage") + calls(old, "start")))
+                state(label, old)
+                with box.app_in_folder():
+                    label = "a file in use and an app in the folder"
+                    check(label, box.install(), (1, calls(new, "stage") + calls(old, "start")))
+                    state(label, old)
             box.clean()
 
             box.live.mkdir(parents=True)
@@ -215,8 +316,11 @@ def main():
             box.clean()
 
             label = "a first setup that cannot connect"
+            box.data.mkdir(parents=True, exist_ok=True)
+            (box.data / "setup.log").write_text("why")
             check(label, box.install(exits="install=1"), (1, calls(new, "stage", "install", "unregister")))
             state(label, None)
+            check(label + ": the log stays", (box.data / "setup.log").read_text(), "why")
             label = "a first setup that cannot connect or go back"
             check(label, box.install(exits="install=1;unregister=1"), (1, calls(new, "stage", "install", "unregister")))
             state(label, new)
@@ -254,8 +358,10 @@ def main():
             state(label, new, leftovers=[".wing-backup"])
             shutil.rmtree(box.folder(".wing-backup"))
             label = "removal"
+            (box.data / "setup.log").write_text("what happened")
             check(label, box.remove(), (0, calls(new, "unregister")))
             state(label, None)
+            check(label + ": the log goes last", box.data.parent.exists(), False)
             label = "setup after a removal"
             check(label, box.install(), (0, calls(new, "stage", "install", "finish")))
             label = "removal with all settings"

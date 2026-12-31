@@ -34,10 +34,21 @@ fn load(path: &Path) -> Value {
         .unwrap_or(Value::Null)
 }
 fn save(path: &Path, v: &Value) -> Res<()> {
+    replace(path, v, false)
+}
+// A record that a restore depends on is on the disk before it replaces the last one. Otherwise a
+// power cut can leave zeros in its place.
+fn keep(path: &Path, v: &Value) -> Res<()> {
+    replace(path, v, true)
+}
+fn replace(path: &Path, v: &Value, flush: bool) -> Res<()> {
     use windows_sys::Win32::Storage::FileSystem::*;
     let tmp = path.with_extension(format!("tmp-{}-{}", std::process::id(), now()));
     let mut f = fs::File::create_new(&tmp).map_err(ioerr)?;
     f.write_all(v.to_string().as_bytes()).map_err(ioerr)?;
+    if flush {
+        f.sync_all().map_err(ioerr)?;
+    }
     drop(f);
     if unsafe {
         MoveFileExW(
@@ -437,16 +448,15 @@ fn search_apply(root: &Path, home: &Path, machine: bool) -> Res<()> {
             return Err(e);
         }
         prior["scope"] = json!("machine");
-        save(&file, &prior)?;
+        keep(&file, &prior)?;
         note(
             home,
             "Search services suspended. Original user receipt retained.",
         );
         return Ok(());
     }
-    if file.exists() {
-        return Err("Invalid search recovery data".into());
-    }
+    // A damaged record. Start over from the state of Windows.
+    restore_search(home)?;
     let session = processes()?
         .iter()
         .find(|p| p.pid == std::process::id())
@@ -476,7 +486,7 @@ fn search_apply(root: &Path, home: &Path, machine: bool) -> Res<()> {
         return Ok(());
     }
     prior = json!({"run":old,"running":running,"active":true,"scope":if machine{"machine"}else{"user"}});
-    save(&file, &prior)?;
+    keep(&file, &prior)?;
     let result = (|| {
         if running {
             let quit_result = Command::new(&exe)
@@ -528,11 +538,22 @@ fn search_apply(root: &Path, home: &Path, machine: bool) -> Res<()> {
     Ok(())
 }
 fn restore_search(home: &Path) -> Res<()> {
+    restore_with(home, || {
+        if state(BROKER).is_some() {
+            request("restore")
+        } else {
+            Ok(())
+        }
+    })
+}
+// The service has a record of its own. So Windows Search comes back even when this one is damaged.
+fn restore_with(home: &Path, services: impl Fn() -> Res<()>) -> Res<()> {
     let path = home.join("search-owner.json");
-    let p = load(&path);
-    if state(BROKER).is_some() && p["active"] == true {
-        request("restore")?
+    if !path.exists() {
+        return Ok(());
     }
+    services()?;
+    let p = load(&path);
     if p["active"] == true {
         let k = RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey_with_flags(RUN, KEY_READ | KEY_WRITE)
@@ -557,9 +578,9 @@ fn restore_search(home: &Path) -> Res<()> {
                     .map_err(ioerr)?;
             }
         }
-        fs::remove_file(path).map_err(ioerr)?;
-        note(home, "Original search settings restored");
     }
+    fs::remove_file(path).map_err(ioerr)?;
+    note(home, "Original search settings restored");
     Ok(())
 }
 
@@ -755,6 +776,30 @@ mod tests {
         assert_eq!(tries, [0, 2, 6, 14, 30, 62, 122, 182]);
         assert!(!r.due(false));
         assert!(r.due(true), "a new request starts over");
+    }
+    #[test]
+    fn a_damaged_search_record_still_brings_windows_search_back() {
+        let home = env::temp_dir().join(format!("wing-search-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        let record = home.join("search-owner.json");
+        let asked = std::cell::Cell::new(0);
+        let ask = || {
+            asked.set(asked.get() + 1);
+            Ok(())
+        };
+        restore_with(&home, ask).unwrap();
+        assert_eq!(asked.get(), 0, "Wing had not replaced it");
+        for damage in [&[0u8; 40][..], b"{\"active\":tr"] {
+            fs::write(&record, damage).unwrap();
+            assert!(restore_with(&home, || Err("busy".into())).is_err());
+            assert!(record.exists(), "kept for the next try");
+            restore_with(&home, ask).unwrap();
+            assert!(!record.exists());
+        }
+        assert_eq!(asked.get(), 2);
+        keep(&record, &json!({"active":true})).unwrap();
+        assert_eq!(load(&record)["active"], true);
+        fs::remove_dir_all(home).unwrap();
     }
     #[test]
     fn denominator_and_pid_reuse() {

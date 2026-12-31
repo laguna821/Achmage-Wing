@@ -241,12 +241,14 @@ function Set-WingFileProvider([string]$text,$record,[bool]$active){
 function Sync-WingVicinae($c){
   $p=Get-VicinaeFiles
   $active=$c.associations -eq '1'
-  $saved=Test-Path -LiteralPath $p.receipt -PathType Leaf
-  if(!$active -and !$saved){return}
-  $record=if($saved){[IO.File]::ReadAllText($p.receipt)|ConvertFrom-WingJson}
-          else{@{root=$Root;entries=@{};aliases=@{};links=@{}}}
-  if($record.root -ne $Root){throw 'Vicinae integration belongs to another Wing installation'}
+  $known=Test-Path -LiteralPath $p.receipt -PathType Leaf
+  if(!$active -and !$known){return}
   $routes=Get-WingRoutes
+  $saved=Read-WingRecord $p.receipt -Map
+  $record=if($saved){$saved}else{@{root=$Root;entries=@{};aliases=@{};links=@{}}}
+  # A damaged record. Links that lead to Wing are still told apart below.
+  if($known -and !$saved){foreach($route in $routes){$record.links[$route.cmd]=$true}}
+  if($record.root -ne $Root){throw 'Vicinae integration belongs to another Wing installation'}
   $changes=[ordered]@{};$voiceTargets=[ordered]@{};$keep=@{}
   foreach($route in $routes){
     $path=Join-Path $p.links ($route.name+'.lnk')

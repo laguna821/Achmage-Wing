@@ -367,7 +367,7 @@ internal static partial class WingCheck {
             if(!Eq(local,Root)||!Eq(Hex(Path.Combine(Root,"inventory.json")),InventoryHash))throw new InvalidDataException();
             var m=Json.Deserialize<Dictionary<string,string>>(Tiny(Path.Combine(Root,"inventory.json")));
             foreach(var row in m)if(!Eq(Hex(Path.Combine(Root,row.Key)),row.Value))throw new InvalidDataException();
-            using(var p=Process.Start(new ProcessStartInfo(Path.Combine(Root,"wing-session.exe"),action){UseShellExecute=false,WorkingDirectory=Root})){
+            using(var p=Process.Start(new ProcessStartInfo(Path.Combine(Root,"wing-session.exe"),action){UseShellExecute=false,WorkingDirectory=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)})){
                 if(p==null)throw new InvalidOperationException();
             }
             f.Close();

@@ -30,6 +30,10 @@ Var Intro
 Var Reason
 Var Result
 Var Moved
+Var Left
+Var Last
+Var MoveTarget
+Var SavedCopies
 Var Box
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TEXT "$Intro$(WelcomeText)"
@@ -167,7 +171,9 @@ Function .onInit
   ${AndIf} ${FileExists} "$0\aw.exe"
     !insertmacro StopBeforeInstall "$(OtherFolder)" 1603
   ${EndIf}
+  ; An upgrade that stopped halfway has left the earlier version in the backup.
   ${If} ${FileExists} "$INSTDIR\aw.exe"
+  ${OrIf} ${FileExists} "$INSTDIR.wing-backup\aw.exe"
     ReadRegStr $OldVersion HKCU "${UNKEY}" "DisplayVersion"
     ; Every older version can be replaced. 1.0.0-dev.1 counts as 1.0.0.
     ${WordFind} "$OldVersion" "-" "+1" $1
@@ -225,29 +231,166 @@ FunctionEnd
   DeleteRegKey HKCU "${UNKEY}"
 !macroend
 !macro WingRun path action
+  Delete "${DATA}\setup-error.txt"
   nsExec::ExecToLog '"${path}\aw.exe" ${action}'
   Pop $0
 !macroend
-; A virus scanner may hold files that were written a moment ago. Try for ten seconds.
-!macro MoveFolder from to
+; A partial restore can find a newer file at the same name. Keep it outside both versions.
+Function SaveCollision
+  Push $R4
+  Push $R5
+  Push $R6
+  StrLen $R5 $MoveTarget
+  StrCpy $R6 $R1 "" $R5
+  ${If} $SavedCopies == ""
+  ${OrIf} ${FileExists} "$SavedCopies$R6"
+    StrCpy $R4 1
+    ${DoWhile} ${FileExists} "$INSTDIR.wing-left-$R4"
+      IntOp $R4 $R4 + 1
+    ${Loop}
+    StrCpy $SavedCopies "$INSTDIR.wing-left-$R4"
+  ${EndIf}
+  StrCpy $R6 "$SavedCopies$R6"
+  ${GetParent} "$R6" $R5
+  CreateDirectory "$R5"
+  System::Call 'kernel32::MoveFileW(w R1, w R6) i .r8'
+  ${If} $8 <> 0
+    System::Call 'kernel32::MoveFileW(w R0, w R1) i .r8'
+  ${EndIf}
+  Pop $R6
+  Pop $R5
+  Pop $R4
+FunctionEnd
+; Moves $R0 to $R1, file by file where a folder does not move. $Left counts the files that stay.
+Function MoveTree
+  Exch $R1
+  Exch
+  Exch $R0
+  Push $R2
+  Push $R3
+  ${If} $R0 != $Last
+    System::Call 'kernel32::MoveFileW(w R0, w R1) i .r8'
+    ${If} $8 <> 0
+    ${ElseIf} ${FileExists} "$R0\*.*"
+      CreateDirectory "$R1"
+      FindFirst $R2 $R3 "$R0\*.*"
+      ${DoUntil} $R3 == ""
+        ${If} $R3 != "."
+        ${AndIf} $R3 != ".."
+          Push "$R0\$R3"
+          Push "$R1\$R3"
+          Call MoveTree
+        ${EndIf}
+        FindNext $R2 $R3
+      ${Loop}
+      FindClose $R2
+      RMDir "$R0"
+    ${ElseIf} ${FileExists} "$R0"
+      ${If} ${FileExists} "$R1"
+      ${AndIfNot} ${FileExists} "$R1\*.*"
+        Call SaveCollision
+      ${EndIf}
+      ${If} $8 = 0
+        IntOp $Left $Left + 1
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  Pop $R3
+  Pop $R2
+  Pop $R0
+  Pop $R1
+FunctionEnd
+; inventory.json stands for a whole version. It leaves the installation folder first and gets there
+; last: after a power cut halfway, the next setup finds the earlier version by it.
+Function MovePieces
+  Push $R0
+  Push $R1
+  StrCpy $MoveTarget $R1
+  StrCpy $Left 0
+  StrCpy $Last "$R0\inventory.json"
+  ${If} $R0 == $INSTDIR
+    CreateDirectory "$R1"
+    Push $Last
+    Push "$R1\inventory.json"
+    StrCpy $Last ""
+    Call MoveTree
+    ; Keep every other file in place until the version marker has really moved.
+    ${If} $Left <> 0
+      Goto piecesDone
+    ${EndIf}
+  ${EndIf}
+  Push $R0
+  Push $R1
+  Call MoveTree
+  ${If} $Left = 0
+  ${AndIf} $Last != ""
+    Push $Last
+    Push "$R1\inventory.json"
+    StrCpy $Last ""
+    Call MoveTree
+    RMDir "$R0"
+  ${EndIf}
+  piecesDone:
+  Pop $R1
+  Pop $R0
+FunctionEnd
+; Windows does not rename the working folder of a running program, and every app that was opened from
+; the taskbar up to 1.5.0 has the one of Wing. Its files move all the same. A file that is in use for
+; a moment, as by a virus scanner, gets ten seconds.
+Function MoveFolder
+  Exch $R1
+  Exch
+  Exch $R0
+  Push $R2
   StrCpy $Moved "0"
   ${ForEach} $9 1 40 + 1
-    ClearErrors
-    Rename "${from}" "${to}"
-    ${IfNot} ${Errors}
+    System::Call 'kernel32::MoveFileW(w R0, w R1) i .r8 ?e'
+    Pop $R2
+    ${If} $8 <> 0
       StrCpy $Moved "1"
       ${ExitFor}
     ${EndIf}
+    ; 5 is a file inside. Everything else is about the folders themselves.
+    ${If} $R2 <> 5
+      Call MovePieces
+      ${If} $Left = 0
+        StrCpy $Moved "1"
+        ${ExitFor}
+      ${EndIf}
+    ${EndIf}
     Sleep 250
   ${Next}
+  ${If} $Moved == "0"
+    Call MovePieces
+    ${If} $Left = 0
+      StrCpy $Moved "1"
+    ${Else}
+      StrCpy $R2 $R0
+      StrCpy $R0 $R1
+      StrCpy $R1 $R2
+      Call MovePieces
+    ${EndIf}
+  ${EndIf}
+  Pop $R2
+  Pop $R0
+  Pop $R1
+FunctionEnd
+!macro MoveFolder from to
+  Push "${from}"
+  Push "${to}"
+  Call MoveFolder
 !macroend
 Section "Achmage Wing"
   SetRegView 64
   SetShellVarContext current
-  ; An upgrade that stopped between two renames. Go on from the version before it.
-  ${IfNot} ${FileExists} "$INSTDIR\*.*"
+  ; An upgrade that stopped halfway. Go on from the version before it.
+  ${IfNot} ${FileExists} "$INSTDIR\inventory.json"
   ${AndIf} ${FileExists} "$INSTDIR.wing-backup\inventory.json"
-    Rename "$INSTDIR.wing-backup" "$INSTDIR"
+    !insertmacro MoveFolder "$INSTDIR.wing-backup" "$INSTDIR"
+    ${If} $Moved == "0"
+      StrCpy $Reason "$(FolderInUse)"
+      Goto pending
+    ${EndIf}
   ${EndIf}
   DetailPrint "$(StepFiles)"
   SetDetailsPrint textonly
@@ -267,7 +410,7 @@ Section "Achmage Wing"
   ${EndIf}
   ; stage leaves a complete installation in place and moves anything else out of the way.
   StrCpy $WasUpgrade "0"
-  ${If} ${FileExists} "$INSTDIR\*.*"
+  ${If} ${FileExists} "$INSTDIR\inventory.json"
     StrCpy $WasUpgrade "1"
     !insertmacro MoveFolder "$INSTDIR" "$INSTDIR.wing-backup"
     ${If} $Moved == "0"
@@ -413,4 +556,8 @@ Section "Uninstall"
   Delete "$INSTDIR\Uninstall.exe"
   SetOutPath "$TEMP"
   RMDir "$INSTDIR"
+  ; The log goes last. Settings of the apps keep their folder.
+  Delete "${DATA}\setup.log"
+  RMDir "${DATA}"
+  RMDir "$LOCALAPPDATA\Achmage"
 SectionEnd

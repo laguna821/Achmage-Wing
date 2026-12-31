@@ -12,32 +12,36 @@ function Sync-WingShellRoutes([bool]$enable){
   $file=Join-Path $HomeDir 'wing-shell-11.json'
   $base=Get-FolderBase
   $all=Get-WingShellRoutes
-  if(Test-Path -LiteralPath $file){
-    $before=[IO.File]::ReadAllText($file)|ConvertFrom-Json
-    if($before.root -ine $Root){throw 'Unknown shell route owner'}
-    if($enable){
-      $changed=$false
-      foreach($row in $before.routes){
-        $id=$row.id
-        if(!$all.Contains($id)){throw 'Invalid shell route'}
-        $path="$base\$id"
-        $k=Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
-        if($k -and ($k.GetValue('') -or $k.GetValue('DelegateExecute'))){continue}
-        $w=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($path.Substring(6))
-        try{
-          if(!$w.GetValue('') -and !$w.GetValue('DelegateExecute')){
-            $w.SetValue('',$all[$id]);$w.SetValue('DelegateExecute','');$changed=$true
-          }
-        }finally{$w.Dispose()}
-      }
-      if($changed){Notify-WingShell}
-      return
-    }
+  $before=Read-WingRecord $file
+  if($before -and $before.root -ine $Root){throw 'Unknown shell route owner'}
+  if($enable -and $before){
+    $changed=$false
     foreach($row in $before.routes){
+      $id=$row.id
+      if(!$all.Contains($id)){throw 'Invalid shell route'}
+      $path="$base\$id"
+      $k=Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+      if($k -and ($k.GetValue('') -or $k.GetValue('DelegateExecute'))){continue}
+      $w=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($path.Substring(6))
+      try{
+        if(!$w.GetValue('') -and !$w.GetValue('DelegateExecute')){
+          $w.SetValue('',$all[$id]);$w.SetValue('DelegateExecute','');$changed=$true
+        }
+      }finally{$w.Dispose()}
+    }
+    if($changed){Notify-WingShell}
+    return
+  }
+  if(!$enable){
+    # The exact command says what belongs to Wing, also when the record is lost.
+    $rows=if($before){$before.routes}else{foreach($id in $all.Keys){@{id=$id;created=4}}}
+    $changed=[IO.File]::Exists($file)
+    foreach($row in $rows){
       $id=$row.id
       if(!$all.Contains($id)){throw 'Invalid shell route'}
       $k=Get-Item -LiteralPath "$base\$id" -ErrorAction SilentlyContinue
       if(!$k -or $k.GetValue('') -cne $all[$id]){continue}
+      $changed=$true
       $k.Close()
       $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(("$base\$id").Substring(6),$true)
       try{
@@ -54,14 +58,16 @@ function Sync-WingShellRoutes([bool]$enable){
         $path=Split-Path $path -Parent
       }
     }
-    [IO.File]::Delete($file);Notify-WingShell
+    if([IO.File]::Exists($file)){[IO.File]::Delete($file)}
+    if($changed){Notify-WingShell}
     return
   }
-  if(!$enable){return}
   $rows=@()
   foreach($id in $all.Keys){
     $path="$base\$id"
-    if(Test-Path -LiteralPath $path){continue}
+    $k=Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+    if($k -and $k.GetValue('') -ceq $all[$id]){$rows+=@{id=$id;created=4}}
+    if($k){continue}
     $n=0
     while($path -ne $base -and !(Test-Path -LiteralPath $path) -and $n -lt 4){
       $n++;$path=Split-Path $path -Parent
@@ -147,7 +153,7 @@ function Sync-WingMachine([bool]$Maintenance,[bool]$Argus,[ValidateSet('keep','v
   }elseif($state.Route -or $state.Service){$route='restore'}
   if($keeper -ne 'skip' -or $route -ne 'keep' -or $Vendor -ne 'keep' -or $Edge -ne 'keep'){
     $exe=Join-Path $Root 'wing-setup.exe'
-    $hash=([IO.File]::ReadAllText((Join-Path $Root 'inventory.json'))|ConvertFrom-Json).'wing-setup.exe'
+    $hash=(Read-WingRecord (Join-Path $Root 'inventory.json')).'wing-setup.exe'
     if(!$hash -or (Get-WingSha256 $exe) -ine $hash){throw (Get-WingSetupProblem 13)}
     $caller=[Diagnostics.Process]::GetCurrentProcess()
     $params=@($keeper,$route,$state.Owner,$caller.Id,$caller.StartTime.ToFileTimeUtc())
@@ -297,11 +303,11 @@ function Complete-WingUpgrade {
   foreach($n in 1..9){Clear-WingFolder ($live+".wing-left-$n")}
 }
 function Clear-WingFolder([string]$old) {
-  if(!(Test-Path -LiteralPath "$old\inventory.json")){return}
+  $inv=Read-WingRecord "$old\inventory.json"
+  if(!$inv){return}
   if((Get-Item -LiteralPath $old).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected previous install link'}
   $dirs=New-Object 'Collections.Generic.HashSet[string]'
   $files=@()
-  $inv=[IO.File]::ReadAllText("$old\inventory.json")|ConvertFrom-Json
   foreach($item in $inv.psobject.Properties){
     if($item.Name -match '(^[\\/]|:|(^|[\\/])\.\.([\\/]|$))'){throw 'Unsafe prior inventory'}
     $path=[IO.Path]::GetFullPath((Join-Path $old $item.Name))
@@ -320,15 +326,22 @@ function Clear-WingFolder([string]$old) {
     $p=Join-Path $old $leaf
     if([IO.File]::Exists($p) -and !([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint)){[IO.File]::Delete($p)}
   }
-  foreach($d in ($dirs|Sort-Object Length -Descending)){
-    if([IO.Directory]::Exists($d) -and ![IO.Directory]::GetFileSystemEntries($d).Length){[IO.Directory]::Delete($d)}
-  }
+  foreach($d in ($dirs|Sort-Object Length -Descending)){Remove-WingEmpty $d}
 }
 # True for a folder that holds a whole installation.
 function Test-WingFolder([string]$folder) {
-  if(![IO.File]::Exists("$folder\inventory.json")){return $false}
-  $names=([IO.File]::ReadAllText("$folder\inventory.json")|ConvertFrom-Json).psobject.Properties.Name
-  !@($names|Where-Object {![IO.File]::Exists((Join-Path $folder $_))}).Count
+  $inventory=Read-WingRecord "$folder\inventory.json"
+  if(!$inventory){return $false}
+  !@($inventory.psobject.Properties.Name|Where-Object {![IO.File]::Exists((Join-Path $folder $_))}).Count
+}
+# Windows does not rename the working folder of a running program, and an app that was opened from
+# the taskbar of 1.5.0 has the folder of Wing. What is in the folder moves all the same.
+function Move-WingFolder([string]$from,[string]$to) {
+  try{[IO.Directory]::Move($from,$to);return}catch{}
+  [void][IO.Directory]::CreateDirectory($to)
+  foreach($path in [IO.Directory]::GetFiles($from)){[IO.File]::Move($path,(Join-Path $to ([IO.Path]::GetFileName($path))))}
+  foreach($path in [IO.Directory]::GetDirectories($from)){Move-WingFolder $path (Join-Path $to ([IO.Path]::GetFileName($path)))}
+  Remove-WingEmpty $from
 }
 # Frees the names that setup needs. What an earlier run left there never stops this one.
 function Clear-WingWay([string]$live) {
@@ -336,11 +349,13 @@ function Clear-WingWay([string]$live) {
     # A complete installation is not in the way. Setup replaces it.
     if(![IO.Directory]::Exists($old) -or ($old -eq $live -and (Test-WingFolder $old))){continue}
     Clear-WingFolder $old
-    if(![IO.Directory]::Exists($old)){continue}
-    if(![IO.Directory]::GetFileSystemEntries($old).Length){[IO.Directory]::Delete($old);continue}
+    if([IO.Directory]::Exists($old)){Clear-WingEmpty $old}
+    # Setup fills an empty folder that an app still holds.
+    if(![IO.Directory]::Exists($old) -or !@(Get-ChildItem -LiteralPath $old -File -Force -Recurse).Count){continue}
     $n=1
     while([IO.Directory]::Exists($live+".wing-left-$n")){$n++}
-    [IO.Directory]::Move($old,($live+".wing-left-$n"))
+    try{Move-WingFolder $old ($live+".wing-left-$n")}
+    catch{throw ((Local-Label "Another program is using $old. Close it and run setup again.|다른 프로그램이 $old 폴더의 파일을 사용하고 있습니다. 그 프로그램을 닫고 설치 파일을 다시 실행하세요.")+' '+$_.Exception.Message)}
     Write-WingStep "Files that do not belong to Wing were moved to $live.wing-left-$n|Wing에 속하지 않는 파일은 $live.wing-left-$n 폴더로 옮겼습니다."
   }
 }

@@ -3,6 +3,30 @@
 param([ValidateSet('settings','defaults','start','check','repair','heal','off','rescue','status','doctor','unregister','features','install','configure','apply','stage','finish','finish-pca','retire','verify-package','recover','dashboard')][string]$Action='status',[switch]$Objects,[switch]$All,[string]$Selection)
 $ErrorActionPreference='Stop'
 if($PSVersionTable.PSVersion.Major -eq 5){$env:PSModulePath=Join-Path $PSHOME 'Modules'}
+$KO=[Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'ko'
+function Local-Label([string]$Text){$v=$Text.Split('|'); if($KO -and $v.Length -gt 1){$v[1]}else{$v[0]}}
+$HomeDir=Join-Path $env:LOCALAPPDATA 'Achmage\Wing'
+# One line for the setup window and for setup.log, which stays when setup fails.
+function Write-WingStep([string]$Text){
+  $Text=Local-Label $Text
+  Write-Host $Text
+  try{
+    $log=Join-Path $HomeDir 'setup.log'
+    [void][IO.Directory]::CreateDirectory($HomeDir)
+    if([IO.File]::Exists($log) -and [IO.FileInfo]::new($log).Length -gt 256KB){[IO.File]::Delete($log)}
+    [IO.File]::AppendAllText($log,((Get-Date -Format 'yyyy-MM-dd HH:mm:ss ')+$Action+'  '+$Text+[Environment]::NewLine))
+  }catch{}
+}
+# The installer shows this line when a step fails. Every way to stop leaves one, also a damaged file
+# or another Wing task that does not end.
+$Reason=Join-Path $HomeDir 'setup-error.txt'
+trap{
+  if($Action -in 'stage','install','configure','recover','finish','unregister'){
+    $text=$_.Exception.Message
+    try{Write-WingStep $text;[IO.File]::WriteAllText($Reason,$text.Replace("`r",' ').Replace("`n",' '),[Text.UnicodeEncoding]::new($false,$false))}catch{}
+  }
+  break
+}
 function Get-WingSha256([string]$Path){
   $sha=[Security.Cryptography.SHA256]::Create()
   $stream=$null
@@ -25,11 +49,12 @@ if($Action -in 'stage','install','configure','verify-package'){
   $inventory=[IO.File]::ReadAllText("$PSScriptRoot\inventory.json")|ConvertFrom-Json
   foreach($prop in $inventory.psobject.Properties){
     $name=$prop.Name
-    if($name -match '(^[\\/]|:|(^|[\\/])\.\.([\\/]|$))' -or (Get-WingSha256 (Join-Path $PSScriptRoot $name)) -ine $prop.Value){throw 'Candidate integrity check failed'}
+    if($name -match '(^[\\/]|:|(^|[\\/])\.\.([\\/]|$))' -or (Get-WingSha256 (Join-Path $PSScriptRoot $name)) -ine $prop.Value){
+      throw (Local-Label "The setup files are damaged. Download the installer again. ($name)|설치 파일이 손상됐습니다. 설치 파일을 다시 내려받으세요. ($name)")
+    }
   }
 }
 if($Action -eq 'verify-package'){return}
-$HomeDir=Join-Path $env:LOCALAPPDATA 'Achmage\Wing'
 $SettingsFile=Join-Path $HomeDir 'wing.ini'
 $OriginalFile=Join-Path $HomeDir 'original.json'
 $RunKey='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -44,8 +69,6 @@ foreach($feature in $Features){
   $Labels.Add($feature.key,$feature.label)
   if($feature.needs){$Needs[$feature.key]=$feature.needs}
 }
-$KO=[Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'ko'
-function Local-Label([string]$Text){$v=$Text.Split('|'); if($KO -and $v.Length -gt 1){$v[1]}else{$v[0]}}
 function Read-Options {
   $c=@{}
   if(Test-Path -LiteralPath $SettingsFile){
@@ -56,19 +79,11 @@ function Read-Options {
 function Write-WingText([string]$Target,[string]$Text){
   [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Target))
   $temp=$Target+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
-  [IO.File]::WriteAllText($temp,$Text,[Text.UTF8Encoding]::new($false))
+  # On the disk before it replaces the last one. Otherwise a power cut leaves zeros in its place.
+  $bytes=[Text.UTF8Encoding]::new($false).GetBytes($Text)
+  $stream=[IO.File]::Create($temp)
+  try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
   if([IO.File]::Exists($Target)){[IO.File]::Replace($temp,$Target,[NullString]::Value)}else{[IO.File]::Move($temp,$Target)}
-}
-# One line for the setup window and for setup.log, which stays when setup fails.
-function Write-WingStep([string]$Text){
-  $Text=Local-Label $Text
-  Write-Host $Text
-  try{
-    $log=Join-Path $HomeDir 'setup.log'
-    [void][IO.Directory]::CreateDirectory($HomeDir)
-    if([IO.File]::Exists($log) -and [IO.FileInfo]::new($log).Length -gt 256KB){[IO.File]::Delete($log)}
-    [IO.File]::AppendAllText($log,((Get-Date -Format 'yyyy-MM-dd HH:mm:ss ')+$Action+'  '+$Text+[Environment]::NewLine))
-  }catch{}
 }
 function Get-Layout {
   Add-Type -AssemblyName System.Windows.Forms
@@ -113,13 +128,11 @@ function Profile-Text($c){
   }
   $lines -join [Environment]::NewLine
 }
-function Read-Original {
-  if(Test-Path -LiteralPath $OriginalFile){return ([IO.File]::ReadAllText($OriginalFile)|ConvertFrom-Json)}
-}
+function Read-Original {Read-WingRecord $OriginalFile}
 # Our own entries under Run, from this version and from earlier ones.
 function Test-WingStartup([string]$command){$command -in @((Get-WingLoginCommand),('"'+$Aw+'" start'),('"'+$Bar+'" --wing start'))}
 function Save-Original {
-  if(Test-Path -LiteralPath $OriginalFile){return}
+  if(Read-Original){return}
   $old=@(Get-Process -Name smooth -ErrorAction SilentlyContinue | Where-Object {$_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId -and $_.Path -and $_.Path -ne $Bar} | Select-Object -ExpandProperty Path -Unique)
   if($old.Count -gt 1){throw (Local-Label 'More than one Smooth is running. Close them and try again.|Smooth가 여러 개 실행 중입니다. 종료한 뒤 다시 시도하세요.')}
   # An entry of our own without this file is what an interrupted setup or removal left.
@@ -208,7 +221,7 @@ function Stop-Session([bool]$Rescue,[bool]$Restore){
     if([IO.File]::Exists($report)){[IO.File]::Delete($report)}
   }
   if($failed.Count){throw ($failed -join [Environment]::NewLine)}
-  if($Restore -and !$Rescue -and $old){[IO.File]::Delete($OriginalFile)}
+  if($Restore -and !$Rescue -and $known){[IO.File]::Delete($OriginalFile)}
 }
 function Write-Options($c){
   $c.scope=Get-Scope
@@ -285,7 +298,7 @@ function Show-Diagnostics {
   $keyId=Get-WingKeysPid
   "Wing input ready: $([bool]$keyId)"
   $reportFile=Join-Path $HomeDir 'session-report.json'
-  if(Test-Path -LiteralPath $reportFile){[IO.File]::ReadAllText($reportFile)|ConvertFrom-Json|Format-List}
+  Read-WingRecord $reportFile|Format-List
   "Windows Task Manager -> $((Get-WingTaskManagerState).Label)"
   [PSCustomObject]@{Layout=(Get-Layout);WingProcesses=$items.Count;Startup=[bool](Get-RunValue 'AchmageWing');Recovery=[bool](Read-Original);BuiltInNameIndex=($cfg.name_index -eq '1')} | Format-List
   $items | Format-Table -AutoSize
@@ -301,7 +314,7 @@ function Show-Diagnostics {
   }
   $v=Get-VicinaeFiles
   if($v.installed){
-    $receipt=if(Test-Path -LiteralPath $v.receipt){[IO.File]::ReadAllText($v.receipt)|ConvertFrom-WingJson}
+    $receipt=Read-WingRecord $v.receipt -Map
     "Vicinae: $($receipt.links.Count) launchers, $($receipt.aliases.Count) voice aliases"
   }
   if($Action -eq 'doctor' -and (Own-Process $Desktop)){& $Lwm query hotkeys}
@@ -329,19 +342,34 @@ function Show-Diagnostics {
 . (Join-Path $PSScriptRoot 'vicinae.ps1')
 $cfg=Read-Options
 Use-Environment $cfg
+# One task at a time. After signing in, the start alone can take half a minute, and setup may well
+# come at the same moment. Up to 1.5.0, that start could also wait for as long as its window manager
+# ran, so nothing else ever got its turn. The steps that close the window manager anyway do it early.
+function Enter-WingTurn([Threading.Mutex]$turn,[double]$seconds,[double]$patience){
+  $clock=[Diagnostics.Stopwatch]::StartNew()
+  $told=$false;$asked=$Action -notin 'stage','unregister'
+  for(;;){
+    $left=$seconds-$clock.Elapsed.TotalSeconds
+    try{if($turn.WaitOne([int](1000*[Math]::Max(0,[Math]::Min(0.5,$left))))){return $true}}
+    catch [Threading.AbandonedMutexException]{return $true}
+    if($left -le 0){return $false}
+    if(!$told){$told=$true;Write-WingStep 'Waiting for another Wing task to end.|다른 Wing 작업이 끝나기를 기다립니다.'}
+    if(!$asked -and $clock.Elapsed.TotalSeconds -ge $patience){
+      $asked=$true
+      if(Own-Process $Desktop){& $Lwm stop|Out-Null}
+    }
+  }
+}
 $mutex=$null
 if($Action -notin 'status','doctor','features','defaults','dashboard','check'){
   $mutex=[Threading.Mutex]::new($false,('Local\AchmageWing.Config.'+(Get-Scope)))
-  # The emergency way back works even while a setup hangs.
-  $wait=if($Action -eq 'rescue'){3000}else{0}
-  try{$owned=$mutex.WaitOne($wait)}catch [Threading.AbandonedMutexException]{$owned=$true}
+  # The emergency way back works even while a setup hangs. A second settings window or automatic
+  # repair is not worth a wait.
+  $wait=if($Action -eq 'rescue'){3}elseif($Action -in 'settings','heal'){0}else{60}
+  $owned=Enter-WingTurn $mutex $wait 15
   if(!$owned){$mutex.Dispose();$mutex=$null}
-  if(!$owned -and $Action -ne 'rescue'){throw (Local-Label 'Another Wing setup is still running. Try again when it ends.|다른 Wing 설정 작업이 진행 중입니다. 끝난 뒤 다시 시도하세요.')}
+  if(!$owned -and $Action -ne 'rescue'){throw (Local-Label 'Another Wing task is still running. Close open Wing windows and approval prompts, then try again.|다른 Wing 작업이 아직 끝나지 않았습니다. 열려 있는 Wing 설정 창이나 승인 창을 닫고 다시 시도하세요.')}
 }
-# The installer shows this line when a step fails.
-$Reason=Join-Path $HomeDir 'setup-error.txt'
-$setup=$Action -in 'stage','install','configure','recover','finish','unregister'
-if($setup -and [IO.File]::Exists($Reason)){[IO.File]::Delete($Reason)}
 try{
 switch($Action){
   'features' {$Labels.Keys;return}
@@ -392,11 +420,6 @@ switch($Action){
   'rescue' {Stop-Session $true $false;return}
   'unregister' {Remove-Integrations;Complete-WingUpgrade;Clear-WingHome $All;return}
 }
-}catch{
-  if($setup){
-    try{Write-WingStep $_.Exception.Message;[IO.File]::WriteAllText($Reason,$_.Exception.Message.Replace("`r",' ').Replace("`n",' '),[Text.UnicodeEncoding]::new($false,$false))}catch{}
-  }
-  throw
 }finally{
   if($mutex){$mutex.ReleaseMutex();$mutex.Dispose()}
 }

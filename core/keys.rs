@@ -319,7 +319,7 @@ pub fn guard(home: &std::path::Path, root: &std::path::Path) -> Result<(), Strin
         }
         if (incomplete || watched.iter().any(|h| unsafe { WaitForSingleObject(*h,0) } != 258))
             && retry_allowed(&mut retries, Instant::now()) {
-            child=Command::new(root.join("aw.exe")).arg("heal").current_dir(root)
+            child=Command::new(root.join("aw.exe")).arg("heal")
                 .creation_flags(0x08000000).spawn().ok();
         }
     }

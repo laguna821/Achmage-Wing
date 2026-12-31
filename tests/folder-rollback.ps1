@@ -50,10 +50,38 @@ try{
   Undo-WingFolders
   Assert-State (!(Test-Path $drive) -and !(Test-Path "$testKey\Directory")) 'new account left as it was'
   Set-WingFolders $enabled
+  [IO.File]::Delete("$HomeDir\folder-owner.json")
+  Set-Item -LiteralPath $drive -Value 'custom'
+  Set-WingFolders $enabled
+  Assert-State ((Get-Item $drive).GetValue('') -ceq 'custom') 'lost receipt does not override the newer drive verb'
+  Undo-WingFolders
+  Assert-State ((Get-Item $drive).GetValue('') -ceq 'custom') 'removal preserves the newer drive verb'
+  Remove-Item -LiteralPath "$testKey\Drive" -Recurse -Confirm:$false
+  Set-WingFolders $enabled
   $record=[IO.File]::ReadAllText("$HomeDir\folder-owner.json")
   Write-WingText "$HomeDir\folder-owner.json" ($record -replace '"before":null','"before":{}')
   Undo-WingFolders
   Assert-State (!(Test-Path $drive) -and !(Test-Path "$testKey\Directory") -and !(Test-Path "$HomeDir\folder-owner.json")) 'record from 1.4.0 or 1.5.0 undone'
+  # A power cut can leave zeros or half a record. Wing knows its own commands without it.
+  $records="$HomeDir\folder-owner.json","$HomeDir\wing-shell-11.json"
+  $computer="$testKey\CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
+  foreach($damage in (([string][char]0)*40),'{"command":"C:',$null){
+    function Set-Damage {foreach($file in $records){if($damage){Write-WingText $file $damage}else{[IO.File]::Delete($file)}}}
+    Set-WingFolders $enabled
+    Sync-WingShellRoutes $true
+    Set-Damage
+    Set-WingFolders $enabled
+    Sync-WingShellRoutes $true
+    Assert-State (!@($records|Where-Object {!([IO.File]::ReadAllText($_)|ConvertFrom-Json)}).Count) 'damaged records written anew'
+    Set-Damage
+    Set-Item -LiteralPath "$computer\shell\open\command" -Value 'SomeoneElse'
+    Undo-WingFolders
+    Sync-WingShellRoutes $false
+    Assert-State (!(Test-Path $drive) -and !(Test-Path "$testKey\Directory") -and !(Test-Path "$testKey\Folder")) 'folders undone without a record'
+    Assert-State ((Get-Item "$computer\shell\open\command").GetValue('') -ceq 'SomeoneElse') 'the command of someone else stays'
+    Assert-State (!@($records|Where-Object {Test-Path $_}).Count) 'no record left'
+    Remove-Item -LiteralPath "$testKey\CLSID" -Recurse -Confirm:$false
+  }
   # Other programs delete keys next to ours while setup runs.
   foreach($i in 1..200){New-WingKey "$testKey\app$i"}
   $other=[PowerShell]::Create()
@@ -76,6 +104,6 @@ try{
   Assert-State (!(Test-Path $drive)) 'folder route added while other keys go away'
 }finally{
   if($testKey -cmatch '^HKCU:\\Software\\AchmageWingTest-[0-9a-f]{32}$' -and (Test-Path -LiteralPath $testKey)){Remove-Item -LiteralPath $testKey -Recurse -Confirm:$false}
-  foreach($f in $Bar,"$Root\launchers\Wing Files.exe","$Root\files\rustyfiles.exe","$HomeDir\folder-owner.json"){if(Test-Path -LiteralPath $f){[IO.File]::Delete($f)}}
+  foreach($f in $Bar,"$Root\launchers\Wing Files.exe","$Root\files\rustyfiles.exe","$HomeDir\folder-owner.json","$HomeDir\wing-shell-11.json","$HomeDir\setup.log"){if(Test-Path -LiteralPath $f){[IO.File]::Delete($f)}}
   foreach($dir in "$HomeDir\launchers","$HomeDir\bar","$HomeDir\files",$HomeDir){if(Test-Path -LiteralPath $dir){[IO.Directory]::Delete($dir)}}
 }

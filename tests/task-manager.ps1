@@ -5,7 +5,7 @@ $Root=Join-Path $project ('out\test-integrations-'+[guid]::NewGuid().ToString('N
 [void][IO.Directory]::CreateDirectory("$Root\launchers")
 [IO.File]::WriteAllText("$Root\inventory.json",'{"wing-setup.exe":"good"}')
 [IO.File]::WriteAllText("$Root\launchers\Wing Media Player.exe",'fixture')
-. ([scriptblock]::Create([IO.File]::ReadAllText("$project\installer\maintenance.ps1")))
+foreach($module in 'json','maintenance'){. ([scriptblock]::Create([IO.File]::ReadAllText("$project\installer\$module.ps1")))}
 . ([scriptblock]::Create([IO.File]::ReadAllText("$project\installer\settings.ps1")))
 function Local-Label([string]$Text){$Text.Split('|')[0]}
 function Write-WingStep([string]$Text){}

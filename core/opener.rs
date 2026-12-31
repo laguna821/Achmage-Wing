@@ -5,6 +5,8 @@
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::{Command, ExitCode};
+mod place;
+use place::at_home;
 
 fn route(exe: &Path, args: &[OsString]) -> Option<&'static str> {
     let name = exe.file_stem()?.to_str()?.to_ascii_lowercase();
@@ -71,11 +73,11 @@ fn main() -> ExitCode {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        if matches!(cmd.current_dir(root).status(), Ok(code) if code.success()) {
+        if matches!(at_home(&mut cmd).status(), Ok(code) if code.success()) {
             return ExitCode::SUCCESS;
         }
         if !matches!(op, "check" | "rescue") {
-            let _ = Command::new(root.join("WingCheck.exe")).current_dir(root).spawn();
+            let _ = at_home(&mut Command::new(root.join("WingCheck.exe"))).spawn();
         }
         return ExitCode::FAILURE;
     }
@@ -89,7 +91,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let mut command = Command::new(root.join("aw.exe"));
-    command.arg(op).args(args).current_dir(root);
+    at_home(&mut command).arg(op).args(args);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

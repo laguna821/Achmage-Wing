@@ -285,7 +285,8 @@ Remove-Integrations
 Clear-WingHome $false
 Assert-Wing (!@($records|Where-Object {Test-Path -LiteralPath (Join-Path $HomeDir $_)}).Count) 'logs, measurements and caches removed'
 Assert-Wing (!@($settings+$unknown|Where-Object {!(Test-Path -LiteralPath (Join-Path $HomeDir $_))}).Count) 'app settings and unknown files kept'
-Assert-Wing (!(Test-Path "$HomeDir\benchmarks") -and !(Test-Path "$HomeDir\files\thumbcache\0a") -and !(Test-Path "$HomeDir\setup.log")) 'empty folders and the setup log removed'
+Assert-Wing (!(Test-Path "$HomeDir\benchmarks") -and !(Test-Path "$HomeDir\files\thumbcache\0a")) 'empty folders removed'
+Assert-Wing (Test-Path "$HomeDir\setup.log") 'the setup log stays: it says why a first setup went back'
 Assert-Wing (!(Test-Path "$ix\C.rfidx") -and !(Test-Path "$ix\C.rfpos")) 'owned name index and journal cursor removed'
 Assert-Wing (Test-Path "$ix\my-notes.txt") 'non-index files preserved'
 Assert-Wing ($script:PathValue -ceq $before -and !(Test-Path $SettingsFile) -and !(Test-Path $TypeReceipt)) 'idempotent uninstall'
@@ -298,8 +299,40 @@ foreach($name in 'files','smooth','argus'){Clear-WingEmpty (Join-Path $HomeDir $
 foreach($name in 'my-note.txt','login.txt'){[IO.File]::Delete((Join-Path $HomeDir $name))}
 [IO.File]::Delete((Join-Path $HomeDir 'history\diary.json'));Clear-WingEmpty (Join-Path $HomeDir 'history')
 [IO.File]::Delete($IeumExe);Clear-WingEmpty (Join-Path $HomeDir 'Program Files')
+[IO.File]::Delete("$HomeDir\setup.log")
 Clear-WingHome $true
 Assert-Wing (!(Test-Path (Split-Path $HomeDir -Parent)) -and (Test-Path $sandbox)) 'nothing of Wing is left behind'
+
+# A power cut can leave zeros or half a record. Nothing may stop for that.
+foreach($damage in (([string][char]0)*40),'{"root":"C:'){
+  & {
+    $script:Run.Smooth='';$script:Run.AchmageWing=''
+    Write-WingText $OriginalFile $damage
+    Save-Original
+    Assert-Wing ((Read-Original).Created) 'a damaged record of the earlier desktop is written anew'
+    Write-WingText $OriginalFile $damage
+    Stop-Session $false $true
+    Save-Original
+    $script:PathValue=$before
+    Add-WingPath
+    Write-WingText $PathReceipt $damage
+    Write-WingText $TypeReceipt $damage
+    Write-WingText $ChoiceReceipt $damage
+    $script:Choice['.txt']='Later.Editor'
+    Save-Choices
+    Assert-Wing ((Read-WingReceipt $TypeReceipt)['.txt'] -ceq 'Later.Editor') 'a damaged record of the earlier apps is written anew'
+    Write-WingText $TypeReceipt $damage
+    Write-WingText "$HomeDir\files\settings.toml" ("index_clouds = ['"+(Join-Path $env:USERPROFILE 'Dropbox')+"']")
+    Write-WingText "$HomeDir\wing-cloud-11.json" $damage
+    Remove-Integrations
+    Assert-Wing ($script:PathValue -ceq $before -and !(Test-Path $PathReceipt)) 'PATH comes back without its record'
+    Assert-Wing ([IO.File]::ReadAllText("$HomeDir\files\settings.toml") -ceq 'index_clouds = []' -and !(Test-Path "$HomeDir\wing-cloud-11.json")) 'the cloud folder goes from the index without its record'
+    Assert-Wing (!(Test-Path $OriginalFile) -and !(Test-Path $TypeReceipt) -and !(Test-Path $ChoiceReceipt)) 'damaged records go with the rest'
+    Assert-Wing ([IO.File]::ReadAllText("$HomeDir\setup.log") -match 'path-owner\.json') 'the log names the damaged record'
+  }
+}
+[IO.File]::Delete("$HomeDir\setup.log")
+Clear-WingHome $true
 
 # A setup that needs no answers.
 & {
@@ -334,6 +367,40 @@ Assert-Wing (!(Test-Path (Split-Path $HomeDir -Parent)) -and (Test-Path $sandbox
   [IO.File]::Delete("$live\bar\smooth.exe")
   Clear-WingWay $live
   Assert-Wing (!(Test-Path $live)) 'half an installation does not stop the next one'
+  foreach($damage in (([string][char]0)*40),'{"aw.exe":"'){
+    foreach($folder in $live,"$live.wing-backup"){
+      Write-WingText "$folder\aw.exe" 'program'
+      Write-WingText "$folder\inventory.json" $damage
+    }
+    Clear-WingWay $live
+    Assert-Wing (!(Test-Path $live) -and !(Test-Path "$live.wing-backup")) 'a damaged installation does not stop the next one'
+  }
+  # Windows neither renames nor deletes the working folder of a running program.
+  function Open-App([string]$folder){
+    [void][IO.Directory]::CreateDirectory($folder)
+    $start=[Diagnostics.ProcessStartInfo]::new("$env:SystemRoot\System32\ping.exe",'-n 60 127.0.0.1')
+    $start.WorkingDirectory=$folder;$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true
+    $app=[Diagnostics.Process]::Start($start)
+    # A program takes its working folder while it starts, not before. Its first line shows that it has.
+    [void]$app.StandardOutput.ReadLine()
+    $app
+  }
+  $app=Open-App $live
+  try{
+    Clear-WingWay $live
+    Assert-Wing (![IO.Directory]::GetFileSystemEntries($live).Length) 'an empty folder with an app in it stays and stops nothing'
+    Write-WingText "$live\sub\someone.txt" 'with an app in the folder'
+    Clear-WingWay $live
+    $moved=@(Get-ChildItem -Path "$live.wing-left-*\sub\someone.txt" -ErrorAction SilentlyContinue)
+    Assert-Wing ($moved.Count -eq 1 -and ![IO.Directory]::GetFileSystemEntries($live).Length) 'unknown files move out of a folder with an app in it'
+  }finally{$app.Kill();$app.WaitForExit();$app.Dispose()}
+  $app=Open-App "$live\apps"
+  try{
+    Clear-WingWay $live
+    Assert-Wing (Test-Path "$live\apps") 'an app in an empty folder of the last version stops nothing'
+  }finally{$app.Kill();$app.WaitForExit();$app.Dispose()}
+  Clear-WingWay $live
+  Assert-Wing (!(Test-Path $live)) 'and the folder goes once the app is closed'
   $stage="$live.wing-next"
   Write-WingText "$stage\aw.exe" 'program'
   Write-WingText "$stage\bar\smooth.exe" 'taskbar'

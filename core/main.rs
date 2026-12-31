@@ -20,6 +20,7 @@ mod power;
 mod index;
 #[cfg(windows)]
 mod keys;
+mod place;
 #[cfg(windows)]
 mod retire;
 #[cfg(windows)]
@@ -224,7 +225,7 @@ fn manage(root: &Path, a: &[String]) -> Result<(), String> {
     } else if a.len() == 2 {
         cmd.arg(if a[0] == "unregister" { "-All" } else { "-Objects" });
     }
-    status(&mut cmd)
+    status(place::at_home(&mut cmd))
 }
 fn run(mut a: Vec<String>) -> Result<(), String> {
     let op = a.first().map(String::as_str).unwrap_or("help");
