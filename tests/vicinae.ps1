@@ -40,7 +40,7 @@ try{
   Assert-Vicinae ($ep.Count -eq 20 -and $ep['win32:aumid:microsoft.windows.explorer'].enabled -eq $false) 'Eight Wing and twelve builtin entries'
   foreach($path in '\system32\notepad.exe','\notepad.exe','\system32\snippingtool.exe'){
     $id='win32:'+$env:SystemRoot.ToLowerInvariant()+$path
-    Assert-Vicinae ($ep.ContainsKey($id) -and $ep[$id].enabled -eq $false) ('Win10 legacy route '+$path)
+    Assert-Vicinae ($ep.Contains($id) -and $ep[$id].enabled -eq $false) ('Win10 legacy route '+$path)
   }
   $map=[IO.File]::ReadAllText($p.voice)|ConvertFrom-WingJson
   Assert-Vicinae ($map['계산기'] -eq 'my calculator.lnk' -and (Test-Path -LiteralPath $map['파일탐색기'])) 'Voice links and custom choice'

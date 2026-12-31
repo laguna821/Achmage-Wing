@@ -55,6 +55,7 @@ Assert-Wing $invalid 'reject invalid settings before desktop changes'
 $script:Run.Smooth='"C:\Existing App\smooth.exe" --tray'
 $original=$script:Run.Smooth
 Save-Original
+Assert-Wing ([IO.File]::ReadAllText($OriginalFile) -notmatch '\{\}') 'no earlier taskbar is saved as null'
 $script:Run.Smooth=''
 $script:Run.AchmageWing='"'+$Aw+'" start'
 Stop-Session $false $true
@@ -65,6 +66,56 @@ $script:Run.Smooth='Changed later'
 $script:Run.AchmageWing='A different command'
 Stop-Session $false $true
 Assert-Wing ($script:Run.Smooth -eq 'Changed later' -and $script:Run.AchmageWing -eq 'A different command') 'preserve later startup edits'
+$foreign=$false
+try{Save-Original}catch{$foreign=$_.Exception.Message -like 'An existing Wing registration*'}
+Assert-Wing ($foreign -and !(Test-Path $OriginalFile)) 'a startup entry of someone else is not replaced'
+foreach($own in ('"'+$Aw+'" start'),('"'+$Bar+'" --wing start')){
+  $script:Run.AchmageWing=$own
+  Save-Original
+  Assert-Wing (Test-Path $OriginalFile) 'an interrupted setup does not block the next one'
+  Stop-Session $false $true
+  Assert-Wing (!$script:Run.AchmageWing) 'the left-over startup entry is gone'
+}
+# One record that cannot be put back must not keep the taskbar, the windows and the rest from coming back.
+& {
+  $script:order=@()
+  function Undo-WingFolders {$script:order+='folders';throw 'Folder record broken'}
+  function Sync-WingVicinae($choices){$script:order+='vicinae'}
+  function Sync-WingShellRoutes($enable){$script:order+='shell'}
+  function Restore-WingMaintenance {$script:order+='search'}
+  function Stop-Bar($file){$script:order+='bar'}
+  function Restore-Previous($old){$script:order+='previous'}
+  function Start-Process([string]$FilePath,$ArgumentList,[switch]$Wait){$script:order+='taskbar '+$ArgumentList}
+  $script:Run.Smooth='';$script:Run.AchmageWing=''
+  Save-Original
+  $script:Run.AchmageWing='"'+$Aw+'" start'
+  $said=''
+  try{Stop-Session $false $true}catch{$said=$_.Exception.Message}
+  Assert-Wing ($said -eq 'Folder record broken') 'a part that was not put back is reported'
+  Assert-Wing (!$script:Run.AchmageWing -and $script:order -contains 'vicinae' -and $script:order -contains 'bar' -and $script:order -contains 'previous') ('switching off goes on after a broken record: '+($script:order -join ', '))
+  Assert-Wing (Test-Path $OriginalFile) 'the record of the earlier desktop stays for the next try'
+  $script:order=@();$said=''
+  Write-WingText $OriginalFile 'not json'
+  Write-WingText $Bar 'fixture'
+  function Stop-WingGuard {throw 'Guard still stopping'}
+  try{Stop-Session $true $false}catch{$said=$_.Exception.Message}
+  [IO.File]::Delete($Bar);[IO.File]::Delete($OriginalFile)
+  foreach($folder in "$Root\bar",$Root){[IO.Directory]::Delete($folder)}
+  Assert-Wing ($script:order -contains 'taskbar --restore' -and [array]::IndexOf($script:order,'taskbar --restore') -lt [array]::IndexOf($script:order,'folders')) ('rescue brings the taskbar back first: '+($script:order -join ', '))
+  Assert-Wing ($said -match 'Guard still stopping' -and $said -match 'Folder record broken') 'rescue reports everything that failed'
+}
+# What the last start reported ends with it. An update keeps the report.
+$lastReport=Join-Path $HomeDir 'session-report.json'
+$script:Run.AchmageWing=''
+Save-Original
+Write-WingText $lastReport '{"folders":"ready"}'
+Stop-Session $false $true
+Assert-Wing (![IO.File]::Exists($lastReport)) 'the report of a session that was switched off is gone'
+Save-Original
+Write-WingText $lastReport '{"folders":"ready"}'
+Stop-Session $false $false
+Assert-Wing ([IO.File]::Exists($lastReport)) 'an update keeps the report'
+[IO.File]::Delete($lastReport);[IO.File]::Delete($OriginalFile)
 $script:Run.AchmageWing=''
 $script:PathValue='%USERPROFILE%\bin;D:\Local'
 $before=$script:PathValue

@@ -41,6 +41,20 @@ try{
   Set-WingFolders $enabled
   Assert-State (!(Test-Path "$HomeDir\folder-owner.json")) 'unowned handlers left in place'
   Undo-WingFolders
+  # A new Windows account has none of these keys. Windows PowerShell writes the missing value as {}
+  # unless it is a real null, and 1.4.0 and 1.5.0 then refused their own record: no way back.
+  Remove-Item -LiteralPath $testKey -Recurse -Confirm:$false
+  Set-WingFolders $enabled
+  Assert-State ((Get-Item $drive).GetValue('') -ceq 'open') 'folder route added to a new account'
+  $record=[IO.File]::ReadAllText("$HomeDir\folder-owner.json")
+  Assert-State ($record -notmatch '\{\}') "missing value kept as null: $record"
+  Undo-WingFolders
+  Assert-State (!(Test-Path $drive) -and !(Test-Path "$testKey\Directory")) 'new account left as it was'
+  Set-WingFolders $enabled
+  $record=[IO.File]::ReadAllText("$HomeDir\folder-owner.json")
+  Write-WingText "$HomeDir\folder-owner.json" ($record -replace '"before":null','"before":{}')
+  Undo-WingFolders
+  Assert-State (!(Test-Path $drive) -and !(Test-Path "$testKey\Directory") -and !(Test-Path "$HomeDir\folder-owner.json")) 'record from 1.4.0 or 1.5.0 undone'
 }finally{
   if($testKey -cmatch '^HKCU:\\Software\\AchmageWingTest-[0-9a-f]{32}$' -and (Test-Path -LiteralPath $testKey)){Remove-Item -LiteralPath $testKey -Recurse -Confirm:$false}
   foreach($f in $Bar,"$Root\launchers\Wing Files.exe","$Root\files\rustyfiles.exe","$HomeDir\folder-owner.json"){if(Test-Path -LiteralPath $f){[IO.File]::Delete($f)}}
