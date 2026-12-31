@@ -168,6 +168,18 @@ Assert-Default (!(Test-WingPickerCaption '.exe 열기' '.exe')) 'never accept an
 Assert-Default (Test-WingPickerName 'Wing Media Player, 신규' 'Wing Media Player') 'accept the Windows new app annotation'
 Assert-Default (!(Test-WingPickerName 'IeumOffice Pro' 'IeumOffice')) 'reject similar app names'
 Assert-Default (!(Test-WingPickerName 'IeumOffice, other' 'IeumOffice')) 'reject arbitrary suffixes'
+& {
+  function Get-WingEffectiveId($ext){'New.Editor'}
+  function Get-WingAppName($id){'Editor'}
+  function Get-WingAssociation($id,$kind){if($id -eq 'Old.Editor'){'C:\Old\editor.exe'}else{$active}}
+  $entry=@{Extension='.txt';Id='Old.Editor'}
+  $active='C:\New\editor.exe'
+  Assert-Default (!(Test-WingDefault $entry)) 'the same display name can be another editor'
+  $active='C:\Old\editor.exe'
+  Assert-Default (Test-WingDefault $entry) 'an alternate id for the same editor is accepted'
+  $active=''
+  Assert-Default (!(Test-WingDefault $entry)) 'an unknown program is not a confirmed restore'
+}
 Initialize-WingDefaultAutomation
 & {
   $script:actions=[Collections.Generic.List[string]]::new()
@@ -223,7 +235,8 @@ Initialize-WingDefaultAutomation
 
   # Setup changes only what the user has not touched since before Wing.
   $script:receipt=@{'.md'='Old.Md';'.json'=$null;'.png'='Old.Png';'.txt'='Old.Txt';'.log'='Old.Log';'.mp4'='Old.Mp4'}
-  function Read-WingReceipt($file){$script:receipt}
+  $script:made=@{}
+  function Read-WingReceipt($file){if($file -eq $ChoiceReceipt){return $script:made};$script:receipt}
   function Start-Process([string]$FilePath,$ArgumentList,$WindowStyle){$script:actions.Add("start $ArgumentList")}
   $script:refuse=@{};$script:bound=@{};$script:actions.Clear();$script:steps=@()
   $script:choice=@{'.md'='Old.Md';'.png'='New.Viewer';'.txt'='AchmageWing.note';'.log'='AchmagePDFCraft.Document';'.mp4'='Old.Mp4'}
@@ -235,6 +248,13 @@ Initialize-WingDefaultAutomation
     $env:WING_SILENT=$null
     Connect-WingDefaults $cfg
     Assert-Default (($script:actions -join ',') -eq 'init,.md ieum 0,.json ieum 0,.txt note 0,.mp4 media 0') 'later choices of the user stay'
+    $script:made=@{'.txt'='AchmageWing.note';'.md'='IeumOffice.md'}
+    $script:choice['.txt']='Old.Txt'
+    $script:bound=@{};$script:actions.Clear()
+    Connect-WingDefaults $cfg
+    Assert-Default (($script:actions -join ',') -eq 'init,.json ieum 0,.mp4 media 0') 'a return to the original editor stays on upgrade'
+    $script:choice['.txt']='AchmageWing.note'
+    $script:made=@{}
     $script:bound=@{};$script:refuse=@{'.md'=9};$script:actions.Clear()
     Connect-WingDefaults $cfg
     Assert-Default ($script:actions[-1] -eq 'start defaults' -and $script:bound['.mp4'] -eq 'media') 'a type that cannot be set never fails setup'

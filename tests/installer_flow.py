@@ -306,6 +306,12 @@ def main():
             state(label, old)
             box.clean()
 
+            box.install(old)
+            label = "rollback cannot restart the previous version"
+            check(label, box.install(exits="install=1;start=1"), (1, calls(new, "stage", "install", "recover") + calls(old, "start")))
+            state(label, old, leftovers=[".wing-next"])
+            box.clean()
+
             label = "approval declined"
             check(label, box.install(exits="finish=1"), (3, calls(new, "stage", "install", "finish")))
             state(label, new)

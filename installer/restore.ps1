@@ -162,17 +162,33 @@ function Remove-WingEmpty([string]$folder) {
 function Clear-WingEmpty([string]$folder) {
   foreach($sub in @(Get-ChildItem -LiteralPath $folder -Directory -Force -Recurse|Sort-Object {$_.FullName.Length} -Descending|ForEach-Object FullName)+$folder){Remove-WingEmpty $sub}
 }
-# The last step of a removal. With $all, the settings of the taskbar, file manager and Argus go too.
-# setup.log stays, because a setup that fails takes this way back as well. Uninstall.exe deletes it.
-function Clear-WingHome([bool]$all) {
-  if($all){
-    foreach($name in 'smooth','files','argus'){
-      $folder=Join-Path $HomeDir $name
-      if([IO.Directory]::Exists($folder) -and !([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint)){
-        Remove-Item -LiteralPath $folder -Recurse -Force
-      }
+function Clear-WingAppSettings {
+  if(![IO.Directory]::Exists($HomeDir) -or ([IO.File]::GetAttributes($HomeDir) -band [IO.FileAttributes]::ReparsePoint)){return}
+  $settings=[ordered]@{
+    'smooth'=@('config.toml','screen.json','taskbar.txt','update.json')
+    'files'=@('settings.toml','tags.json','layouts.json','folder_history.json','arrivals.json')
+    'argus\roaming\dev.argus.taskmanager'=@('settings.json','preferences.json')
+  }
+  foreach($name in $settings.Keys){
+    $folder=$HomeDir
+    foreach($part in $name.Split('\')){
+      $folder=Join-Path $folder $part
+      if(![IO.Directory]::Exists($folder) -or ([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint)){$folder=$null;break}
+    }
+    if(!$folder){continue}
+    foreach($leaf in $settings[$name]){
+      $file=Join-Path $folder $leaf
+      if([IO.File]::Exists($file) -and !([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint)){[IO.File]::Delete($file)}
+    }
+    while($folder -ne $HomeDir -and ![IO.Directory]::GetFileSystemEntries($folder).Length){
+      try{[IO.Directory]::Delete($folder)}catch [IO.IOException]{break}
+      $folder=[IO.Path]::GetDirectoryName($folder)
     }
   }
+}
+# Keep setup.log when a failed setup rolls back. Uninstall.exe deletes it on success.
+function Clear-WingHome([bool]$all) {
+  if($all){Clear-WingAppSettings}
   foreach($folder in $HomeDir,(Split-Path $HomeDir -Parent)){Remove-WingEmpty $folder}
 }
 function Remove-Integrations {

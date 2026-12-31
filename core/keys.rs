@@ -67,6 +67,12 @@ fn wide(s: &str) -> Vec<u16> {
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
+fn schedule_renewal(pending: &AtomicBool, start_timer: impl FnOnce() -> usize) {
+    // A zero timer ID means there will be no WM_TIMER to clear the flag.
+    if !pending.swap(true, Ordering::Relaxed) && start_timer() == 0 {
+        pending.store(false, Ordering::Relaxed);
+    }
+}
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     let start = Instant::now();
     let answer = if code == 0 && take(&*(l as *const KBDLLHOOKSTRUCT)) {
@@ -74,8 +80,8 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     } else {
         CallNextHookEx(null_mut(), code, w, l)
     };
-    if start.elapsed() >= LATE && !RENEW.swap(true, Ordering::Relaxed) {
-        SetTimer(null_mut(), 0, RENEW_MS, None);
+    if start.elapsed() >= LATE {
+        schedule_renewal(&RENEW, || SetTimer(null_mut(), 0, RENEW_MS, None));
     }
     answer
 }
@@ -350,14 +356,20 @@ mod tests {
     }
     /// The live tests share the desktop, the queue and the hook.
     static LIVE: Mutex<()> = Mutex::new(());
-    fn on_thread(start: unsafe fn() -> *mut std::ffi::c_void) -> u32 {
+    fn on_thread(start: unsafe fn() -> *mut std::ffi::c_void) -> (u32, std::thread::JoinHandle<()>) {
         let (tx, rx) = channel();
-        std::thread::spawn(move || unsafe {
+        let thread = std::thread::spawn(move || unsafe {
             let h = start();
             tx.send((!h.is_null()).then(|| GetCurrentThreadId())).unwrap();
             serve(h);
         });
-        rx.recv().unwrap().expect("Windows rejected a test hook")
+        (rx.recv().unwrap().expect("Windows rejected a test hook"), thread)
+    }
+    fn stop_hooks(hooks: impl IntoIterator<Item = (u32, std::thread::JoinHandle<()>)>) {
+        for (id, thread) in hooks {
+            assert_ne!(unsafe { PostThreadMessageW(id, WM_QUIT, 0, 0) }, 0);
+            thread.join().unwrap();
+        }
     }
     fn types(keys: &[(u16, bool)]) {
         for (vk, up) in keys {
@@ -378,6 +390,15 @@ mod tests {
         }
     }
     #[test]
+    fn failed_renewal_timer_allows_another_attempt() {
+        let pending = AtomicBool::new(false);
+        schedule_renewal(&pending, || 0);
+        assert!(!pending.load(Ordering::Relaxed));
+        schedule_renewal(&pending, || 7);
+        assert!(pending.load(Ordering::Relaxed));
+        schedule_renewal(&pending, || panic!("a renewal is already pending"));
+    }
+    #[test]
     fn bounded_session_retry() {
         let now = std::time::Instant::now();
         let mut r = Vec::new();
@@ -392,6 +413,7 @@ mod tests {
     #[ignore = "types Win+E on the live desktop, which the test then holds back"]
     fn live_a_kept_win_chord_never_looks_like_a_tap_on_win() {
         let _alone = lock(&LIVE);
+        lock(&SEEN).clear();
         let behind = on_thread(|| unsafe {
             SetWindowsHookExW(WH_KEYBOARD_LL, Some(next_program), GetModuleHandleW(null()), 0)
         });
@@ -400,9 +422,7 @@ mod tests {
         *lock(&QUEUE) = Some(tx);
         ENABLED.store(1, Ordering::Relaxed);
         types(&[(0x5b, false), (0x45, false), (0x45, false), (0x45, true), (0x5b, true)]);
-        for id in [ours, behind] {
-            unsafe { PostThreadMessageW(id, WM_QUIT, 0, 0) };
-        }
+        stop_hooks([ours, behind]);
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [0], "one press, one launch");
         let seen = lock(&SEEN).clone();
         assert_eq!(seen.first(), Some(&(0x5b, false)));
@@ -414,6 +434,7 @@ mod tests {
     #[ignore = "slows the live keyboard down for a moment and types Win+E, which the test holds back"]
     fn live_only_a_late_answer_moves_the_hook_to_the_front() {
         let _alone = lock(&LIVE);
+        lock(&SEEN).clear();
         let older = on_thread(|| unsafe {
             SetWindowsHookExW(WH_KEYBOARD_LL, Some(slow_program), GetModuleHandleW(null()), 0)
         });
@@ -441,9 +462,7 @@ mod tests {
         SLOW.store(false, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(1500));
         types(&win_e);
-        for id in [older, ours, newer] {
-            unsafe { PostThreadMessageW(id, WM_QUIT, 0, 0) };
-        }
+        stop_hooks([older, ours, newer]);
         assert_eq!((before, rx.try_iter().collect::<Vec<_>>()), (0, vec![0]));
     }
 }
