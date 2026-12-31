@@ -60,9 +60,8 @@ static CURRENT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 static UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn clock()->u64{std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()}
 pub fn checking()->bool{UNTIL.load(std::sync::atomic::Ordering::Relaxed)>clock()}
-pub fn current(dir:Option<&std::path::Path>, selected:Vec<std::path::PathBuf>){
-    let Some(dir)=dir else{return};
-    let mut value=format!("ready\n{}\n",dir.display());
+pub fn current(place:&rf_core::Location, selected:Vec<std::path::PathBuf>){
+    let mut value=format!("ready\n{}\n",rf_win::wing_open::place_name(place));
     if let [item]=selected.as_slice(){value.push_str(&item.to_string_lossy());value.push('\n');}
     if let Ok(mut c)=CURRENT.lock(){*c=value;}
 }
@@ -77,6 +76,7 @@ fn reply(q: &str) -> String {
     if q=="::wing-current-view" {
         return CURRENT.lock().ok().filter(|c|!c.is_empty()&&checking()).map(|c|c.clone()).unwrap_or_else(||"ready\n".to_owned());
     }
+    crate::settings::wing_need_index();
     let status = rf_win::indexer::status();
     let ready = status
         .iter()

@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ("rollback", "session", "folder-rollback", "default-apps", "vicinae", "diet", "power",
-         "maintenance", "task-manager")
+         "maintenance", "task-manager", "handoff")
 
 
 def shipped(target):

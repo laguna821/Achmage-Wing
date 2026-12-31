@@ -1,126 +1,164 @@
-//! Session-only shortcuts. Never collect input text. The hook just posts a small command ID.
+//! Session-only shortcuts. Never collect input text.
+//! The hook thread only decides and queues. Windows skips, and finally drops, a keyboard hook that
+//! answers late, so starting programs and watching windows happen on other threads.
 use super::*;
+use crate::chords::{Chords, Event, Verdict, OWN_KEY};
 use std::{
-    ffi::c_void,
-    ptr::null_mut,
-    sync::atomic::{AtomicU32, Ordering},
+    io::Write,
+    process::Stdio,
+    ptr::{null, null_mut},
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        mpsc::{sync_channel, SyncSender},
+        Mutex, MutexGuard,
+    },
 };
-type Handle = *mut c_void;
-#[repr(C)]
-#[derive(Default)]
-struct Msg {
-    hwnd: isize,
-    message: u32,
-    wparam: usize,
-    lparam: isize,
-    time: u32,
-    x: i32,
-    y: i32,
-    private: u32,
-}
-#[repr(C)]
-struct Key {
-    vk: u32,
-    scan: u32,
-    flags: u32,
-    time: u32,
-    extra: usize,
-}
-#[link(name = "user32")]
-extern "system" {
-    fn GetAsyncKeyState(v: i32) -> i16;
-    fn GetMessageW(m: *mut Msg, h: Handle, min: u32, max: u32) -> i32;
-    fn PostThreadMessageW(id: u32, m: u32, w: usize, l: isize) -> i32;
-    fn SetWindowsHookExW(
-        kind: i32,
-        cb: unsafe extern "system" fn(i32, usize, isize) -> isize,
-        module: Handle,
-        thread: u32,
-    ) -> Handle;
-    fn CallNextHookEx(h: Handle, c: i32, w: usize, l: isize) -> isize;
-    fn UnhookWindowsHookEx(h: Handle) -> i32;
-}
-#[link(name = "kernel32")]
-extern "system" {
-    fn GetModuleHandleW(s: *const u16) -> Handle;
-    fn GetCurrentThreadId() -> u32;
-    fn CreateEventW(sec: Handle, manual: i32, value: i32, name: *const u16) -> Handle;
-    fn OpenEventW(access: u32, inherit: i32, name: *const u16) -> Handle;
-    fn SetEvent(h: Handle) -> i32;
-    fn CloseHandle(h: Handle) -> i32;
-    fn WaitForSingleObject(h: Handle, timeout: u32) -> u32;
-    fn GetLastError() -> u32;
-    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
-}
-static THREAD: AtomicU32 = AtomicU32::new(0);
-static FLAGS: AtomicU32 = AtomicU32::new(0);
-static DOWN: AtomicU32 = AtomicU32::new(0);
-const ACTION: u32 = 0x8001;
-const CHORDS: [(&str, &str, &[&str]); 5] = [
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, GetLastError, HANDLE, LPARAM, LRESULT, SYSTEMTIME, WPARAM},
+    System::{
+        LibraryLoader::GetModuleHandleW,
+        SystemInformation::GetLocalTime,
+        Threading::{
+            CreateEventW, GetCurrentThread, GetCurrentThreadId, OpenEventW, OpenProcess, SetEvent,
+            SetThreadPriority, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+            THREAD_PRIORITY_TIME_CRITICAL,
+        },
+    },
+    UI::{
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+            KEYEVENTF_KEYUP,
+        },
+        WindowsAndMessaging::{
+            AllowSetForegroundWindow, CallNextHookEx, GetMessageW, PostThreadMessageW, SetTimer,
+            SetWindowsHookExW, UnhookWindowsHookEx, ASFW_ANY, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL,
+            WM_QUIT, WM_TIMER,
+        },
+    },
+};
+const SHORTCUTS: [(&str, &str, &[&str]); 5] = [
     ("files", "key_files", &["files"]),
     ("shot", "key_shot", &["shot"]),
     ("record", "key_record", &["rec", "start"]),
     ("argus", "key_monitor", &["monitor"]),
     ("wm", "key_rescue", &["rescue"]),
 ];
-fn event() -> Vec<u16> {
-    r"Local\AchmageWing.Keys.Stop.v1"
-        .encode_utf16()
-        .chain([0])
-        .collect()
+/// Existence means a session owns the shortcuts. Signalling it ends that session.
+const STOP: &str = r"Local\AchmageWing.Keys.Stop.v1";
+/// Exists only after Windows accepted the hook. session.ps1 and Wing Check look for it.
+fn ready_name(pid: u32) -> String {
+    format!(r"Local\AchmageWing.Keys.Ready.{pid}")
 }
-fn chord(key: u32, win: bool, shift: bool, ctrl: bool, alt: bool) -> Option<u32> {
-    match (key, win, shift, ctrl, alt) {
-        (0x45, true, false, false, false) => Some(0),
-        (0x53, true, true, false, false) => Some(1),
-        (0x52, true, true, false, false) => Some(2),
-        (0x1b, false, true, true, false) => Some(3),
-        (0x1b, true, false, true, false) => Some(4),
-        _ => None,
-    }
+/// Windows does not tell the owner when it drops a hook. Replace ours before anyone notices.
+const REFRESH_MS: u32 = 60_000;
+
+static ENABLED: AtomicU32 = AtomicU32::new(0);
+static STATE: Mutex<Chords> = Mutex::new(Chords::new());
+static QUEUE: Mutex<Option<SyncSender<u32>>> = Mutex::new(None);
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
 }
-unsafe extern "system" fn hook(code: i32, w: usize, l: isize) -> isize {
-    if code == 0 {
-        let k = &*(l as *const Key);
-        if k.flags & 0x10 == 0 && matches!(k.vk, 0x45 | 0x53 | 0x52 | 0x1b) {
-            let mask = match k.vk {
-                0x45 => 1,
-                0x53 => 2,
-                0x52 => 4,
-                _ => 8,
-            };
-            if matches!(w, 0x101 | 0x105) {
-                if DOWN.fetch_and(!mask, Ordering::Relaxed) & mask != 0 {
-                    return 1;
-                }
-            } else if matches!(w, 0x100 | 0x104) {
-                if DOWN.load(Ordering::Relaxed) & mask != 0 {
-                    return 1;
-                }
-                let pressed = |key| GetAsyncKeyState(key) < 0;
-                if let Some(i) = chord(
-                    k.vk,
-                    pressed(0x5b) || pressed(0x5c),
-                    pressed(0x10),
-                    pressed(0x11),
-                    pressed(0x12),
-                ) {
-                    if FLAGS.load(Ordering::Relaxed) & (1 << i) != 0
-                        && PostThreadMessageW(THREAD.load(Ordering::Relaxed), ACTION, i as usize, 0)
-                            != 0
-                    {
-                        DOWN.fetch_or(mask, Ordering::Relaxed);
-                        return 1;
-                    }
-                }
-            }
-        }
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if code == 0 && take(&*(l as *const KBDLLHOOKSTRUCT)) {
+        return 1;
     }
     CallNextHookEx(null_mut(), code, w, l)
 }
+/// True when the key belongs to a Wing shortcut and must not reach another program.
+fn take(k: &KBDLLHOOKSTRUCT) -> bool {
+    let event = Event {
+        vk: k.vkCode,
+        flags: k.flags,
+        time: k.time,
+        extra: k.dwExtraInfo,
+    };
+    let held = |key: u32| unsafe { GetAsyncKeyState(key as i32) } < 0;
+    // Release the lock first: announce() re-enters this hook on the same thread.
+    let verdict = lock(&STATE).feed(event, ENABLED.load(Ordering::Relaxed), held);
+    match verdict {
+        Verdict::Pass => false,
+        Verdict::Swallow => true,
+        Verdict::Run(i) => {
+            let queued = lock(&QUEUE).as_ref().is_some_and(|q| q.try_send(i).is_ok());
+            if queued {
+                announce();
+            } else {
+                lock(&STATE).give_back(k.vkCode);
+            }
+            queued
+        }
+    }
+}
+/// Without a key between them, Windows and the taskbar read a kept Win+E as a tap on Win and open
+/// Start over the new window. 0xE8 is unassigned, so no program reacts to it. Sending it also gives
+/// this process the right to bring a window to the front, which is passed on to the app.
+fn announce() {
+    let key = |flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: 0xe8,
+                wScan: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: OWN_KEY,
+            },
+        },
+    };
+    let keys = [key(0), key(KEYEVENTF_KEYUP)];
+    unsafe {
+        SendInput(2, keys.as_ptr(), std::mem::size_of::<INPUT>() as i32);
+        AllowSetForegroundWindow(ASFW_ANY);
+    }
+}
+fn launch(exe: &Path, home: &Path, i: u32) {
+    let Some((name, _, args)) = SHORTCUTS.get(i as usize) else {
+        return;
+    };
+    let started = Command::new(exe)
+        .args(*args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(0x08000000)
+        .spawn();
+    let home = home.to_owned();
+    match started {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                if let Ok(result) = child.wait() {
+                    if !result.success() {
+                        note(&home, &format!("{name}: {result}. Run aw {}", args.join(" ")));
+                    }
+                }
+            });
+        }
+        Err(e) => note(&home, &format!("{name}: {e}")),
+    }
+}
+/// Failures only. Never what was typed.
+fn note(home: &Path, text: &str) {
+    let file = home.join("keys.log");
+    if fs::metadata(&file).is_ok_and(|m| m.len() > 64 * 1024) {
+        let _ = fs::remove_file(&file);
+    }
+    let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    unsafe { GetLocalTime(&mut t) };
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(file) {
+        let _ = writeln!(
+            f,
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02} {text}",
+            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+        );
+    }
+}
 pub fn stop() -> Result<(), String> {
     unsafe {
-        let h = OpenEventW(2, 0, event().as_ptr());
+        let h = OpenEventW(2, 0, wide(STOP).as_ptr());
         if h.is_null() {
             if GetLastError() == 2 {
                 return Ok(());
@@ -133,7 +171,7 @@ pub fn stop() -> Result<(), String> {
             return Err("Cannot stop shortcuts".into());
         }
         for _ in 0..40 {
-            let check = OpenEventW(2, 0, event().as_ptr());
+            let check = OpenEventW(2, 0, wide(STOP).as_ptr());
             if check.is_null() {
                 return Ok(());
             }
@@ -143,17 +181,35 @@ pub fn stop() -> Result<(), String> {
         Err("Shortcut session has not stopped yet".into())
     }
 }
+unsafe fn install() -> *mut std::ffi::c_void {
+    SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), GetModuleHandleW(null()), 0)
+}
+/// Pump messages until the thread is told to quit. The hook runs inside GetMessageW.
+unsafe fn serve(mut handle: *mut std::ffi::c_void) {
+    SetTimer(null_mut(), 0, REFRESH_MS, None);
+    let mut m: MSG = std::mem::zeroed();
+    while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+        if m.message == WM_TIMER {
+            let next = install();
+            if !next.is_null() {
+                UnhookWindowsHookEx(handle);
+                handle = next;
+            }
+        }
+    }
+    UnhookWindowsHookEx(handle);
+}
 pub fn run(cfg: &Options) -> Result<(), String> {
     let mut flags = 0;
-    for (i, (feature, option, _)) in CHORDS.iter().enumerate() {
+    for (i, (feature, option, _)) in SHORTCUTS.iter().enumerate() {
         if on(cfg, feature) && on(cfg, option) {
             flags |= 1 << i;
         }
     }
-
     let exe = env::current_exe().map_err(|e| e.to_string())?;
+    let home = data()?;
     unsafe {
-        let e = CreateEventW(null_mut(), 1, 0, event().as_ptr());
+        let e = CreateEventW(null(), 1, 0, wide(STOP).as_ptr());
         if e.is_null() {
             return Err("Cannot initialize shortcuts".into());
         }
@@ -161,55 +217,49 @@ pub fn run(cfg: &Options) -> Result<(), String> {
             CloseHandle(e);
             return Ok(());
         }
-        let tid = GetCurrentThreadId();
-        THREAD.store(tid, Ordering::Relaxed);
-        FLAGS.store(flags, Ordering::Relaxed);
-        let h = SetWindowsHookExW(13, hook, GetModuleHandleW(std::ptr::null()), 0);
+        ENABLED.store(flags, Ordering::Relaxed);
+        let (tx, rx) = sync_channel(16);
+        *lock(&QUEUE) = Some(tx);
+        let log = home.clone();
+        std::thread::spawn(move || {
+            for i in rx {
+                launch(&exe, &home, i);
+            }
+        });
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        let h = install();
         if h.is_null() {
+            let code = GetLastError();
+            note(&log, &format!("Windows rejected the shortcut hook ({code})"));
             CloseHandle(e);
             return Err("Windows rejected the Wing shortcut handler".into());
         }
-        // Only advertise a working hook after the input thread has a message queue.
-        let mut first = Msg::default();
-        PeekMessageW(&mut first, null_mut(), 0, 0, 0);
-        let ready = CreateEventW(null_mut(), 1, 1, wide(&format!("Local\\AchmageWing.Keys.Ready.{}",std::process::id())).as_ptr());
+        let ready = CreateEventW(null(), 1, 1, wide(&ready_name(std::process::id())).as_ptr());
         if ready.is_null() {
             UnhookWindowsHookEx(h);
             CloseHandle(e);
             return Err("Cannot publish shortcut readiness".into());
         }
-        let _handoff = super::handoff::listen(cfg);
+        let watched = cfg.clone();
+        std::thread::spawn(move || {
+            // Every new window in the session is reported here. Keep that away from the hook.
+            let _handoff = super::handoff::listen(&watched);
+            let mut m: MSG = std::mem::zeroed();
+            while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {}
+        });
         super::health::watch();
+        let tid = GetCurrentThreadId();
         let token = e as usize;
         std::thread::spawn(move || {
-            WaitForSingleObject(token as Handle, u32::MAX);
-            PostThreadMessageW(tid, 0x12, 0, 0);
+            WaitForSingleObject(token as HANDLE, u32::MAX);
+            PostThreadMessageW(tid, WM_QUIT, 0, 0);
         });
-        let mut m = Msg::default();
-        while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
-            if m.message == ACTION {
-                if let Some((_, _, args)) = CHORDS.get(m.wparam) {
-                    if Command::new(&exe)
-                        .args(*args)
-                        .creation_flags(0x08000000)
-                        .spawn().is_err() {
-                        eprintln!("Wing shortcut launch failed ({})", m.wparam);
-                    }
-                }
-            }
-        }
+        serve(h);
         CloseHandle(ready);
-        UnhookWindowsHookEx(h);
         CloseHandle(e);
     }
     Ok(())
 }
-#[link(name = "user32")]
-extern "system" {
-    fn PeekMessageW(msg: *mut Msg, window: Handle, low: u32, high: u32, remove: u32) -> i32;
-}
-fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
-
 fn retry_allowed(history: &mut Vec<std::time::Instant>, now: std::time::Instant) -> bool {
     history.retain(|then| now.saturating_duration_since(*then).as_secs() < 600);
     if history.len() >= 3 {return false}
@@ -222,12 +272,12 @@ pub fn guard(home: &std::path::Path, root: &std::path::Path) -> Result<(), Strin
     use std::time::Instant;
     let state = home.join("session-active.json");
     let stop_name = wide(r"Local\AchmageWing.Guard.Stop.v1");
-    let stop = unsafe { CreateEventW(null_mut(), 1, 0, stop_name.as_ptr()) };
+    let stop = unsafe { CreateEventW(null(), 1, 0, stop_name.as_ptr()) };
     if stop.is_null() { return Err("Session monitor unavailable".into()) }
     if unsafe { GetLastError() } == 183 { unsafe { CloseHandle(stop); } return Ok(()) }
     let mut retries = Vec::new();
     let mut previous = String::new();
-    let mut watched = Vec::<Handle>::new();
+    let mut watched = Vec::<HANDLE>::new();
     let mut incomplete = false;
     let mut child: Option<std::process::Child> = None;
     while unsafe { WaitForSingleObject(stop, 8000) } == 258 {
@@ -244,7 +294,7 @@ pub fn guard(home: &std::path::Path, root: &std::path::Path) -> Result<(), Strin
             incomplete = plan["retry"].as_bool().unwrap_or(false);
             for id in pids {
                 if let Some(pid) = id.as_u64().and_then(|p| u32::try_from(p).ok()) {
-                    let h = unsafe { OpenProcess(0x00100000, 0, pid) };
+                    let h = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
                     if h.is_null() {incomplete=true} else {watched.push(h)}
                 }
             }
@@ -260,21 +310,81 @@ pub fn guard(home: &std::path::Path, root: &std::path::Path) -> Result<(), Strin
     unsafe { CloseHandle(stop); }
     Ok(())
 }
-#[test]
-fn bounded_session_retry() {
-    let now = std::time::Instant::now();
-    let mut r=Vec::new();
-    for _ in 0..3 { assert!(retry_allowed(&mut r,now)); }
-    assert!(!retry_allowed(&mut r,now));
-    assert!(retry_allowed(&mut r,now + std::time::Duration::from_secs(600)));
-}
-#[test]
-fn exact_chords() {
-    assert_eq!(chord(0x45, true, false, false, false), Some(0));
-    assert_eq!(chord(0x45, false, false, false, false), None);
-    assert_eq!(chord(0x53, true, true, false, false), Some(1));
-    assert_eq!(chord(0x52, true, true, false, false), Some(2));
-    assert_eq!(chord(0x1b, false, true, true, false), Some(3));
-    assert_eq!(chord(0x1b, true, false, true, false), Some(4));
-    assert_eq!(chord(0x1b, false, true, true, true), None);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+    const TYPED: usize = 0x7e57;
+    static SEEN: Mutex<Vec<(u32, bool)>> = Mutex::new(Vec::new());
+    /// Stands in for the taskbar and Windows: called after our hook, and lets nothing through.
+    unsafe extern "system" fn next_program(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if code == 0 {
+            let k = &*(l as *const KBDLLHOOKSTRUCT);
+            if matches!(k.dwExtraInfo, TYPED | OWN_KEY) {
+                lock(&SEEN).push((k.vkCode, k.flags & 0x80 != 0));
+                return 1;
+            }
+        }
+        CallNextHookEx(null_mut(), code, w, l)
+    }
+    fn on_thread(start: unsafe fn() -> *mut std::ffi::c_void) -> u32 {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || unsafe {
+            let h = start();
+            tx.send((!h.is_null()).then(|| GetCurrentThreadId())).unwrap();
+            serve(h);
+        });
+        rx.recv().unwrap().expect("Windows rejected a test hook")
+    }
+    fn types(keys: &[(u16, bool)]) {
+        for (vk, up) in keys {
+            let input = INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: *vk,
+                        wScan: 0,
+                        dwFlags: if *up { KEYEVENTF_KEYUP } else { 0 },
+                        time: 0,
+                        dwExtraInfo: TYPED,
+                    },
+                },
+            };
+            assert_eq!(unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) }, 1);
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+    #[test]
+    fn bounded_session_retry() {
+        let now = std::time::Instant::now();
+        let mut r = Vec::new();
+        for _ in 0..3 {
+            assert!(retry_allowed(&mut r, now));
+        }
+        assert!(!retry_allowed(&mut r, now));
+        assert!(retry_allowed(&mut r, now + std::time::Duration::from_secs(600)));
+    }
+    /// cargo test --bin aw live_ -- --ignored
+    #[test]
+    #[ignore = "types Win+E on the live desktop, which the test then holds back"]
+    fn live_a_kept_win_chord_never_looks_like_a_tap_on_win() {
+        let behind = on_thread(|| unsafe {
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(next_program), GetModuleHandleW(null()), 0)
+        });
+        let ours = on_thread(install);
+        let (tx, rx) = sync_channel(4);
+        *lock(&QUEUE) = Some(tx);
+        ENABLED.store(1, Ordering::Relaxed);
+        types(&[(0x5b, false), (0x45, false), (0x45, false), (0x45, true), (0x5b, true)]);
+        for id in [ours, behind] {
+            unsafe { PostThreadMessageW(id, WM_QUIT, 0, 0) };
+        }
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [0], "one press, one launch");
+        let seen = lock(&SEEN).clone();
+        assert_eq!(seen.first(), Some(&(0x5b, false)));
+        assert_eq!(seen.last(), Some(&(0x5b, true)));
+        assert!(!seen.iter().any(|(vk, _)| *vk == 0x45), "E leaked: {seen:x?}");
+        assert!(seen.contains(&(0xe8, false)), "looks like a bare Win tap: {seen:x?}");
+    }
 }
