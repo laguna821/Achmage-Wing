@@ -5,12 +5,12 @@ Unicode True
 !include FileFunc.nsh
 !include WordFunc.nsh
 !ifndef VERSION
-!define VERSION "1.5.0"
+!define VERSION "1.5.1"
 !endif
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AchmageWing"
 !define DATA "$LOCALAPPDATA\Achmage\Wing"
 Name "Achmage Wing"
-VIProductVersion "1.5.0.0"
+VIProductVersion "1.5.1.0"
 VIAddVersionKey /LANG=1033 "ProductName" "Achmage Wing"
 VIAddVersionKey /LANG=1033 "FileDescription" "Achmage Wing Setup for Windows x64"
 VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
