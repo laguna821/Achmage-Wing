@@ -181,6 +181,48 @@ Assert-Default (!(Test-WingPickerName 'IeumOffice, other' 'IeumOffice')) 'reject
   Assert-Default (!(Test-WingDefault $entry)) 'an unknown program is not a confirmed restore'
 }
 Initialize-WingDefaultAutomation
+# The file type row remains on Windows 11 builds that no longer expose a heading.
+& {
+  function Get-WingControl($parent,$id){if($id -in $parent){$id}}
+  function Get-WingControls($parent,$type){if($type -eq 'Edit'){$edits}}
+  $heading='SettingsGroupDefaultAppsSetAny_GroupTitleTextBlock'
+  $empty='SystemSettings_DefaultApps_SetAnyDefaultChooseDefault_ButtonEntityItem'
+  $current='SystemSettings_DefaultApps_SetAnyDefaultDefaultAssociation_ButtonEntityItem'
+  $typeBox=[pscustomobject]@{Current=@{Name='파일 형식 또는 링크 형식 입력'}}
+  $other=[pscustomobject]@{Current=@{Name='앱 검색'}}
+  $edits=@($other,$typeBox)
+  Assert-Default ((Get-WingExtensionEntry $heading) -eq $typeBox) 'old default apps heading'
+  Assert-Default ((Get-WingExtensionEntry $empty) -eq $typeBox) 'Korean Windows 11 empty type row without a heading'
+  Assert-Default ((Get-WingExtensionEntry $current) -eq $typeBox) 'the type row remains after a selection'
+  Assert-Default (!(Get-WingExtensionEntry 'SystemSettings_DefaultApps_App_Machine_Windows Search_ButtonEntityItem')) 'not an individual app row'
+  Assert-Default (!(Get-WingExtensionEntry $null)) 'no settings page in front'
+  $edits=@($other)
+  Assert-Default (!(Get-WingExtensionEntry $empty)) 'app search is not the file type search'
+  $edits=@($typeBox,$typeBox)
+  Assert-Default (!(Get-WingExtensionEntry $current)) 'ambiguous type input'
+  $edits=@([pscustomobject]@{Current=@{Name='Enter a file type or link type'}})
+  Assert-Default ([bool](Get-WingExtensionEntry $current)) 'English Windows 11 type row'
+}
+& {
+  $row=[pscustomobject]@{Current=@{Name='.txt, 메모장, 텍스트 문서'}}
+  $button=[pscustomobject]@{Current=@{Name=$row.Current.Name;AutomationId='EntityItemButton';IsEnabled=$true}}
+  Assert-Default (Test-WingTypeButton $row $button '.txt') 'a Windows 11 button named after the full row'
+  Assert-Default (!(Test-WingTypeButton $row $button '.tx')) 'a type prefix is never a match'
+  $button.Current.Name='.txt, Other editor'
+  Assert-Default (!(Test-WingTypeButton $row $button '.txt')) 'do not invoke another button for the same extension'
+  $button.Current.Name='기본값 선택'
+  Assert-Default (Test-WingTypeButton $row $button '.txt') 'choose a default on a Korean file type row'
+  $button.Current.Name='Choose a default app'
+  Assert-Default (Test-WingTypeButton $row $button '.txt') 'old Windows generic button'
+  $button.Current.IsEnabled=$false
+  Assert-Default (!(Test-WingTypeButton $row $button '.txt')) 'disabled'
+  $button.Current.IsEnabled=$true
+  $button.Current.AutomationId='AnotherButton'
+  Assert-Default (!(Test-WingTypeButton $row $button '.txt')) 'unrelated control with the same caption'
+  $button.Current.AutomationId='EntityItemButton'
+  $row.Current.Name='.log, Notepad'
+  Assert-Default (!(Test-WingTypeButton $row $button '.txt')) 'row changed after scrolling'
+}
 # After a type that failed, its own chooser closes and the list of types is in front again.
 & {
   Add-Type -AssemblyName System.Windows.Forms

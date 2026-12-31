@@ -89,7 +89,7 @@ function Get-WingForegroundHost([string]$processName,[string]$windowClass) {
 function Get-WingPicker($top) {
   if(!$top){return}
   foreach($k in [WingSettingsHost]::Children($top)){
-    if([WingSettingsHost]::ClassName($k) -ne 'Windows.UI.Input.InputSite.WindowClass'){continue}
+    if([WingSettingsHost]::ClassName($k) -notin 'Windows.UI.Input.InputSite.WindowClass','InputSiteWindowClass'){continue}
     [int]$childId=0;[int]$parentId=0
     $null=[WingDefaultUia]::GetWindowThreadProcessId($k,[ref]$childId)
     $null=[WingDefaultUia]::GetWindowThreadProcessId($top,[ref]$parentId)
@@ -129,17 +129,36 @@ function Get-WingSettingsPage {
     return $ae::FromHandle($k)
   }
 }
-function Invoke-WingChooserButton($button){
-  if(!$button -or $button.Current.Name -notin @('기본 앱 선택','Choose a default','Choose a default app') -or !$button.Current.IsEnabled){throw 'Default app button not found'}
+function Test-WingTypeButton($group,$button,[string]$ext){
+  if(!$group -or !$button -or !$button.Current.IsEnabled -or $button.Current.AutomationId -cne 'EntityItemButton'){return $false}
+  $row=$group.Current.Name
+  if($ext -cnotmatch '^\.[a-z0-9]{1,20}$' -or ($row -split ',')[0].Trim() -ne $ext){return $false}
+  # A file type with an existing handler may repeat the entire row as the button name.
+  $name=$button.Current.Name
+  $name -in '기본 앱 선택','기본값 선택','Choose a default','Choose a default app' -or $name -ceq $row
+}
+function Invoke-WingChooserButton($group,$ext){
+  $button=Get-WingControl $group 'EntityItemButton'
+  if(!(Test-WingTypeButton $group $button $ext)){throw 'Default app button not found'}
   if($button.Current.IsOffscreen -or $button.Current.BoundingRectangle.IsEmpty){
     $button.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
     Start-Sleep -Milliseconds 190
   }
-  if(!(Get-WingSettingsPage)){throw 'Windows Settings lost focus'}
+  if(!(Get-WingSettingsPage) -or !(Test-WingTypeButton $group $button $ext)){throw 'Windows Settings or file type changed'}
+  # OpenWith can take several seconds to start on its first invocation. Stop waiting
+  # if another app takes focus or a chooser that we have seen is dismissed.
+  $settings=[WingDefaultUia]::GetForegroundWindow()
+  $seen=$null
   $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-  for($i=0;$i -lt 32;$i++){
+  for($i=0;$i -lt 150;$i++){
     Start-Sleep -Milliseconds 100
     $top=Get-WingForegroundHost 'OpenWith' 'Open With'
+    if(!$top){
+      if($seen -or [WingDefaultUia]::GetForegroundWindow() -ne $settings){throw 'Windows chooser lost focus'}
+      continue
+    }
+    if($seen -and $seen -ne $top){throw 'Windows chooser changed'}
+    $seen=$top
     $pick=Get-WingPicker $top
     if($pick -and (Get-WingControl $pick 'OpenWith_SingleButton')){Start-Sleep -Milliseconds 160;return $top}
   }
@@ -152,8 +171,15 @@ function Confirm-WingSelection($entry){
  }
  throw "No verified Windows association for $($entry.Extension)"
 }
+function Get-WingDefaultTypeGroup($page){
+ $group=Get-WingControl $page 'SystemSettings_DefaultApps_SetAnyDefaultDefaultAssociation_ButtonEntityItem'
+ if(!$group){$group=Get-WingControl $page 'SystemSettings_DefaultApps_SetAnyDefaultChooseDefault_ButtonEntityItem'}
+ $group
+}
 function Get-WingExtensionEntry($page){
- if(!$page -or !(Get-WingControl $page 'SettingsGroupDefaultAppsSetAny_GroupTitleTextBlock')){return}
+ # Some Windows 11 builds expose the file-type row but no separate heading.
+ if(!$page){return}
+ if(!(Get-WingControl $page 'SettingsGroupDefaultAppsSetAny_GroupTitleTextBlock') -and !(Get-WingDefaultTypeGroup $page)){return}
  $box=@(Get-WingControls $page 'Edit'|Where-Object {$_.Current.Name -in '파일 형식 또는 링크 형식 입력','Enter a file type or link type'})
  if($box.Count -eq 1){return $box[0]}
 }
@@ -171,10 +197,9 @@ function Open-WingSearchedType($ext){
  for($t=0;$t -lt 16;$t++){
    $page=Get-WingSettingsPage
    if(!$page){throw 'Settings lost focus during file type search'}
-   $group=Get-WingControl $page 'SystemSettings_DefaultApps_SetAnyDefaultDefaultAssociation_ButtonEntityItem'
-   if(!$group){$group=Get-WingControl $page 'SystemSettings_DefaultApps_SetAnyDefaultChooseDefault_ButtonEntityItem'}
+   $group=Get-WingDefaultTypeGroup $page
    if($group -and ($group.Current.Name -split ',')[0].Trim() -eq $ext){
-     Invoke-WingChooserButton (Get-WingControl $group 'EntityItemButton')
+     Invoke-WingChooserButton $group $ext
      return
    }
    Start-Sleep -Milliseconds 125
