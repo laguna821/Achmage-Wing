@@ -131,12 +131,13 @@ class Sandbox:
     @contextmanager
     def app_in_folder(self):
         """An app that the taskbar opened. It has the installation folder as its working folder."""
-        app = subprocess.Popen(["ping", "-n", "120", "127.0.0.1"], cwd=self.live, stdout=subprocess.DEVNULL)
-        try:
-            yield
-        finally:
-            app.kill()
-            app.wait()
+        with subprocess.Popen(["ping", "-n", "120", "127.0.0.1"], cwd=self.live, stdout=subprocess.PIPE) as app:
+            # A program takes its working folder while it starts, not before. Its first line shows that it has.
+            app.stdout.readline()
+            try:
+                yield
+            finally:
+                app.kill()
 
     def clean(self):
         for path in (self.home / "Local", self.home / "Menu"):
