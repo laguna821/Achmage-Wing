@@ -403,6 +403,16 @@ mod tests {
         assert!(p(&["find", " "]).is_err());
     }
     #[test]
+    fn home_is_a_place_that_windows_can_open() {
+        assert_eq!(
+            p(&["files", "shell:HomeFolder"]).unwrap().args,
+            ["::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}"]
+        );
+        for place in ["shell:MyComputerFolder", "shell:RecycleBinFolder"] {
+            assert_eq!(p(&["files", place]).unwrap().args, [place]);
+        }
+    }
+    #[test]
     fn reject() {
         for args in [
             &["calc", "extra"][..],
