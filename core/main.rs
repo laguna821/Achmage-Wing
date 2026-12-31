@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
+mod chords;
 #[cfg(windows)]
 mod handoff;
 #[cfg(windows)]
@@ -26,7 +27,10 @@ mod system;
 #[cfg(test)]
 #[path = "../integrations/wing_search.rs"]
 mod wing_search;
-const HELP: &str = "Achmage Wing 1.4.0 • Windows 10 1809+ / 11 x64
+const HELP: &str = concat!(
+    "Achmage Wing ",
+    env!("CARGO_PKG_VERSION"),
+    " • Windows 10 1809+ / 11 x64
 aw power [status|normal|saver|extreme|restore|panel|vendors-on|vendors-off]\naw memory [report|recover]\naw diet [scan|report|panel|restore] [--json]
 aw diet apply --review SHA256 --selection id,id [--json]
 aw ram detail [SNAPSHOT.rmp] [--json] | leaks [hourly] [--json] | compare [baseline] [--json]
@@ -36,7 +40,8 @@ aw ram | handles | health | dashboard | optimize [user] | benchmark | restore se
 aw settings | defaults | start | status | doctor [--objects] | check | repair | off | rescue
 aw files [PATH] | lookup | find TEXT [--in FOLDER] | note [FILE] | calc | photo [FILE] | media [FILE]
 aw shot [screen] | rec start | rec stop | monitor | left | right | swap
-aw plan COMMAND ...     Show the launch target without starting it";
+aw plan COMMAND ...     Show the launch target without starting it"
+);
 type Options = BTreeMap<String, String>;
 fn parse(text: &str) -> Options {
     text.lines()
@@ -154,6 +159,11 @@ fn plan(a: &[String]) -> Result<Launch, String> {
                 "shell:MyComputerFolder" | "shell:RecycleBinFolder" | "shell:HomeFolder"
             )
         {
+            // Windows has no folder by the name "shell:HomeFolder" and opens Documents for it.
+            // RustyFiles knows its Home by the id that Windows 11 gives to the one in Explorer.
+            if tail[0] == "shell:HomeFolder" {
+                args = vec!["::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}".into()];
+            }
             return Ok(Launch {
                 feature,
                 exe,
@@ -363,6 +373,13 @@ fn run(mut a: Vec<String>) -> Result<(), String> {
     } else {
         #[cfg(windows)]
         index::detach_output();
+        // An app that is already open is reached through a second copy of itself. Pass on the right
+        // to come to the front, or its window stays where it was.
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+            AllowSetForegroundWindow(ASFW_ANY);
+        }
         cmd.stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())

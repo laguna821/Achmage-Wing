@@ -427,10 +427,10 @@ index d2c22eb..3636778 100644
  /// (bytes charged, pictures tracked, caches alive) over every cache.
 diff --git a/crates/rf-app/src/wing_server.rs b/crates/rf-app/src/wing_server.rs
 new file mode 100644
-index 0000000..ea2d4a9
+index 0000000..7c555fc
 --- /dev/null
 +++ b/crates/rf-app/src/wing_server.rs
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,197 @@
 +//! Local-only, bounded, request/reply bridge for Wing clients. Runs in the single index owner.
 +use std::{
 +    fs::File,
@@ -493,9 +493,8 @@ index 0000000..ea2d4a9
 +static UNTIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 +fn clock()->u64{std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()}
 +pub fn checking()->bool{UNTIL.load(std::sync::atomic::Ordering::Relaxed)>clock()}
-+pub fn current(dir:Option<&std::path::Path>, selected:Vec<std::path::PathBuf>){
-+    let Some(dir)=dir else{return};
-+    let mut value=format!("ready\n{}\n",dir.display());
++pub fn current(place:&rf_core::Location, selected:Vec<std::path::PathBuf>){
++    let mut value=format!("ready\n{}\n",rf_win::wing_open::place_name(place));
 +    if let [item]=selected.as_slice(){value.push_str(&item.to_string_lossy());value.push('\n');}
 +    if let Ok(mut c)=CURRENT.lock(){*c=value;}
 +}
@@ -630,7 +629,7 @@ index 0000000..ea2d4a9
 +        });
 +}
 diff --git a/crates/rf-app/src/workspace.rs b/crates/rf-app/src/workspace.rs
-index 85ed70f..ff37050 100644
+index 85ed70f..7245437 100644
 --- a/crates/rf-app/src/workspace.rs
 +++ b/crates/rf-app/src/workspace.rs
 @@ -2737,6 +2737,14 @@ pub fn route_ipc_with_ack(msg: String, cx: &mut App, done: impl FnOnce(bool, &mu
@@ -680,7 +679,7 @@ index 85ed70f..ff37050 100644
 +        #[cfg(windows)]
 +        if window.is_window_active() && self.picker.is_none() && crate::wing_server::checking() {
 +            let view = self.active_tab().read(cx);
-+            crate::wing_server::current(view.location().path(), view.selection_paths());
++            crate::wing_server::current(view.location(), view.selection_paths());
 +        }
          let folder_title = self.active_tab().read(cx).title(cx);
          let title = window_title_for(self.tabs[self.active].name.as_deref(), &folder_title, cx.global::<crate::settings::Settings>().hide_app_name_in_title);
@@ -721,15 +720,16 @@ index c96c963..2c0b8ca 100644
          .open(format!(r"{classes_root}\Folder\shell\open\command"))
          .and_then(|k| k.get_string(""))
 diff --git a/crates/rf-win/src/lib.rs b/crates/rf-win/src/lib.rs
-index 7d2c391..22d123c 100644
+index 7d2c391..6602c33 100644
 --- a/crates/rf-win/src/lib.rs
 +++ b/crates/rf-win/src/lib.rs
-@@ -58,7 +58,8 @@ pub mod fastdelete;
+@@ -58,7 +58,9 @@ pub mod fastdelete;
  pub mod fastrecycle;
  pub mod fileops;
  pub mod foldersize;
 -pub mod everything;
-+mod wing_open;
++pub mod wing_front;
++pub mod wing_open;
 +pub mod wing_search;
  pub mod sysparams;
  pub mod overlays;
@@ -854,12 +854,67 @@ index 556cc45..5d6bacf 100644
  
  /// The sessions that keep the old, session-less names of the scoped groups.
  const LEGACY_SESSIONS: u32 = 1;
+diff --git a/crates/rf-win/src/switcher/activate.rs b/crates/rf-win/src/switcher/activate.rs
+index 4845021..e172b1a 100644
+--- a/crates/rf-win/src/switcher/activate.rs
++++ b/crates/rf-win/src/switcher/activate.rs
+@@ -186,6 +186,9 @@ impl ActivateOps for Win32Ops {
+             let _ = SetForegroundWindow(target);
+             if attached {
+                 let _ = AttachThreadInput(mine, theirs, false);
++            } else {
++                // (a Store app in front is not joined: its window would stay in front of the one asked for)
++                crate::wing_front::lead(target);
+             }
+         }
+     }
+diff --git a/crates/rf-win/src/wing_front.rs b/crates/rf-win/src/wing_front.rs
+new file mode 100644
+index 0000000..fbdd11a
+--- /dev/null
++++ b/crates/rf-win/src/wing_front.rs
+@@ -0,0 +1,35 @@
++//! Coming to the front over a Store app.
++//! Windows lets the program that had the last input bring a window forward, and takes that right back with the next key or mouse
++//! move. Joining the input of the window in front gets around it, but Windows refuses to join a Store app such as Settings or
++//! Calculator. An empty mouse event counts as input as well. It moves nothing and presses nothing.
++use windows::Win32::Foundation::HWND;
++use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_MOUSE, MOUSEINPUT, SendInput};
++use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
++
++fn empty() -> INPUT {
++    INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT::default() } }
++}
++
++/// Brings the window forward. While the mouse moves, the right can be gone again at once, so this asks a few times.
++pub fn lead(window: HWND) {
++    for _ in 0..5 {
++        unsafe {
++            SendInput(&[empty()], size_of::<INPUT>() as i32);
++            let _ = SetForegroundWindow(window);
++            if GetForegroundWindow() == window {
++                return;
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn wing_front_neither_moves_nor_presses() {
++        let mouse = unsafe { empty().Anonymous.mi };
++        assert_eq!((mouse.dwFlags.0, mouse.dx, mouse.dy, mouse.mouseData), (0, 0, 0, 0));
++    }
++}
 diff --git a/crates/rf-win/src/wing_open.rs b/crates/rf-win/src/wing_open.rs
 new file mode 100644
-index 0000000..2876973
+index 0000000..a356ea0
 --- /dev/null
 +++ b/crates/rf-win/src/wing_open.rs
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,245 @@
 +//! Only the installed Wing instance opts in. Explicit Open With, other
 +//! RustyFiles profiles and unrelated extensions retain Windows dispatch.
 +use std::path::Path;
@@ -918,6 +973,19 @@ index 0000000..2876973
 +        .join("IeumOffice")
 +        .join("IeumOffice.exe");
 +    exe.is_file().then_some(exe)
++}
++
++/// The name that Wing uses for the open place. One that Wing cannot ask for is still an
++/// answer: a window that has not drawn yet gives none.
++pub fn place_name(place: &rf_core::Location) -> String {
++    match place {
++        rf_core::Location::Home => "shell:HomeFolder".to_owned(),
++        rf_core::Location::RecycleBin => "shell:RecycleBinFolder".to_owned(),
++        place if place.is_this_pc() => "shell:MyComputerFolder".to_owned(),
++        place => place
++            .path()
++            .map_or_else(|| "other".to_owned(), |dir| dir.display().to_string()),
++    }
 +}
 +
 +fn choose(
@@ -1075,6 +1143,20 @@ index 0000000..2876973
 +        }
 +        for ext in ["", "jpg.exe", "lnk", "pdf", "hwpx", "bat"] {
 +            assert_eq!(target(ext, active), None);
++        }
++    }
++
++    #[test]
++    fn wing_places_go_by_the_names_aw_takes() {
++        use rf_core::Location;
++        for (place, name) in [
++            (Location::Home, "shell:HomeFolder"),
++            (Location::RecycleBin, "shell:RecycleBinFolder"),
++            (Location::this_pc(), "shell:MyComputerFolder"),
++            (Location::Path(r"C:\한글 폴더".into()), r"C:\한글 폴더"),
++            (Location::Settings, "other"),
++        ] {
++            assert_eq!(place_name(&place), name);
 +        }
 +    }
 +}
