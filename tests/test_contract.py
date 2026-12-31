@@ -1,6 +1,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import tomllib
@@ -23,9 +24,41 @@ class Distribution(unittest.TestCase):
         self.assertIn('MessageBox MB_OK|MB_ICONSTOP', setup)
         self.assertNotIn('Abort "', init)
         self.assertLess(init.index('"/CHECKCOMPAT"'), init.index('ReadRegStr $0 HKCU'))
-        for version in ("1.2.0", "1.3.0", "1.4.0", package.VERSION):
-            self.assertIn('$OldVersion != "' + version + '"', init)
+        # Every older version can be replaced. A list of them would stop the next upgrade.
+        self.assertIn('${VersionCompare} "$1" "${VERSION}" $2', init)
+        self.assertNotRegex(init, r'OldVersion" ?(?:!=|==) ?"\d')
         self.assertIn('VIProductVersion "' + package.VERSION + '.0"', setup)
+        self.assertIn('!define VERSION "' + package.VERSION + '"', setup)
+
+    def test_setup_steps_exist_in_both_programs(self):
+        setup = (ROOT / "installer/Wing.nsi").read_text(encoding="utf-8-sig")
+        core = (ROOT / "core/main.rs").read_text(encoding="utf8")
+        script = (ROOT / "installer/wing.ps1").read_text(encoding="utf-8-sig")
+        steps = set(re.findall(r'WingRun "[^"]+" "([a-z]+)"', setup))
+        self.assertEqual(steps, {"stage", "recover", "unregister", "start", "finish", "retire"})
+        modes = {mode.split()[0] for mode in re.findall(r'StrCpy \$Mode "([^"]+)"', setup)}
+        self.assertEqual(modes, {"install", "configure", "unregister"})
+        command = re.search(r"matches!\(\s*op,([^)]+)\) && a\.len\(\) == 1\)", core)[1]
+        action = re.search(r"ValidateSet\(([^)]+)\)\]\[string\]\$Action", script)[1]
+        for step in steps | modes:
+            self.assertIn(f'"{step}"', command)
+            self.assertIn(f"'{step}'", action)
+
+    def test_setup_says_what_it_does_in_both_languages(self):
+        setup = (ROOT / "installer/Wing.nsi").read_text(encoding="utf-8-sig")
+        texts = {}
+        for name, language, text in re.findall(r'^LangString (\w+) \$\{LANG_(\w+)\} "(.*)"$', setup, re.M):
+            texts.setdefault(name, {})[language] = text
+        self.assertGreater(len(texts), 20)
+        for name, languages in texts.items():
+            with self.subTest(text=name):
+                self.assertEqual(set(languages), {"KOREAN", "ENGLISH"})
+                used = [sorted(re.findall(r"\$\{?[A-Za-z0-9_]+", text)) for text in languages.values()]
+                self.assertEqual(*used)
+                self.assertIn("$(" + name + ")", setup)
+        # Everything that setup changes outside its own folder is on the first page.
+        for word in ("관리자 승인", "앱 선택 창", "Argus", "검색 서비스"):
+            self.assertIn(word, texts["WelcomeText"]["KOREAN"])
 
     def test_shell_launch_does_not_create_a_console(self):
         setup = (ROOT/"installer/Wing.nsi").read_text(encoding="utf8")
@@ -44,9 +77,13 @@ class Distribution(unittest.TestCase):
         self.assertIn('WingCheck.exe', setup)
         self.assertNotIn('windows_subsystem = "windows"', (ROOT/"core/main.rs").read_text(encoding="utf8"))
 
-    def test_check_tool_reads_the_same_types(self):
+    def test_check_tool_belongs_to_its_package(self):
         pack = (ROOT/"scripts/package.py").read_text(encoding="utf8")
         self.assertIn('payload/"features.json")+",WingFeatures"', pack)
+        for name in ("WingCheck.cs", "WingPlatform.cs", "WingCheck.manifest"):
+            with self.subTest(file=name):
+                text = (ROOT/"integrations"/name).read_text(encoding="utf8")
+                self.assertNotRegex(text, r"\b1\.\d+\.\d+")
         check = (ROOT/"integrations/WingCheck.cs").read_text(encoding="utf8")
         self.assertIn(r'Path.Combine(Local,@"Programs\IeumOffice\IeumOffice.exe")', check)
         self.assertNotRegex(check, r'"[a-z0-9]+(?: [a-z0-9]+){2,}"\.Split')

@@ -379,7 +379,7 @@ fn benchmark(root: &Path, home: &Path) -> Res<()> {
 fn search_enabled(home: &Path) -> bool {
     load(&home.join("search-owner.json"))["active"] == true
 }
-fn search_test(root: &Path, home: &Path) -> Res<()> {
+fn search_test(root: &Path, home: &Path, wait: u64) -> Res<()> {
     let cfg = read_config(home)?;
     if !on(&cfg, "bar") || !on(&cfg, "menu") || !on(&cfg, "files") || !on(&cfg, "name_index") {
         return Err("Enable Wing Start and file indexing first".into());
@@ -396,7 +396,7 @@ fn search_test(root: &Path, home: &Path) -> Res<()> {
     f.write_all(b"Wing search test\n").map_err(ioerr)?;
     drop(f);
     let result = (|| {
-        let end = Instant::now() + Duration::from_secs(120);
+        let end = Instant::now() + Duration::from_secs(wait);
         loop {
             let text = index::ask(root, home, &cfg, &token)?;
             if text
@@ -417,8 +417,11 @@ fn search_test(root: &Path, home: &Path) -> Res<()> {
     result
 }
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// Setup shows its progress window for this long at most. A new index may need minutes, and the
+/// resident part of Wing comes back to it.
+const READY: u64 = 40;
 fn search_apply(root: &Path, home: &Path, machine: bool) -> Res<()> {
-    search_test(root, home)?;
+    search_test(root, home, READY)?;
     let file = home.join("search-owner.json");
     let key = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey_with_flags(RUN, KEY_READ | KEY_WRITE)
@@ -429,7 +432,7 @@ fn search_apply(root: &Path, home: &Path, machine: bool) -> Res<()> {
             return Ok(());
         }
         request("pause")?;
-        if let Err(e) = search_test(root, home) {
+        if let Err(e) = search_test(root, home, 120) {
             request("restore")?;
             return Err(e);
         }
@@ -507,7 +510,7 @@ fn search_apply(root: &Path, home: &Path, machine: bool) -> Res<()> {
         if machine {
             request("pause")?;
         }
-        search_test(root, home)?;
+        search_test(root, home, 120)?;
         Ok(())
     })();
     if let Err(e) = result {
@@ -632,6 +635,27 @@ fn watch_hosts() {
         );
     }
 }
+/// Counts minutes: tries at once, then after 2, 4, 8 and so on, up to once an hour.
+#[derive(Default)]
+struct Retry {
+    wait: u32,
+    step: u32,
+}
+impl Retry {
+    fn due(&mut self, wanted: bool) -> bool {
+        if !wanted {
+            *self = Self::default();
+            return false;
+        }
+        if self.wait > 0 {
+            self.wait -= 1;
+            return false;
+        }
+        self.step = (self.step * 2).clamp(2, 60);
+        self.wait = self.step - 1;
+        true
+    }
+}
 pub fn watch() {
     pressure::watch();
     let _ = thread::Builder::new()
@@ -642,7 +666,16 @@ pub fn watch() {
         let Ok(exe) = env::current_exe() else { return };
         let Some(root) = exe.parent() else { return };
         let mut t = 0;
+        let mut search = Retry::default();
         loop {
+            let paused = home.join("maintenance.paused").exists();
+            let waiting = home.join("search-pending");
+            if search.due(!paused && waiting.exists() && state(BROKER).is_some()) {
+                match search_apply(root, &home, true) {
+                    Ok(()) => drop(fs::remove_file(&waiting)),
+                    Err(e) => note(&home, &format!("Search stays with Windows for now: {e}")),
+                }
+            }
             if !home.join("maintenance.paused").exists() && t % 5 == 0 {
                 if let Err(e) = optimize(root, &home, false) {
                     if t == 0 {
@@ -686,7 +719,7 @@ pub fn command(root: &Path, home: &Path, a: &[String]) -> Option<Res<()>> {
         "health" => persist(root, home, true).map(|s| println!("{s}")),
         "optimize" => optimize(root, home, true),
         "benchmark" => benchmark(root, home),
-        "__probe" => search_test(root, home),
+        "__probe" => search_test(root, home, 120),
         "__reduce" => search_apply(root, home, true),
         "__remove" => restore_search(home).and_then(|_| {
             if state(BROKER).is_some() {
@@ -714,6 +747,15 @@ pub fn command(root: &Path, home: &Path, a: &[String]) -> Option<Res<()>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_slow_index_is_asked_less_and_less_often() {
+        let mut r = Retry::default();
+        assert!(!r.due(false));
+        let tries: Vec<u32> = (0..200).filter(|_| r.due(true)).collect();
+        assert_eq!(tries, [0, 2, 6, 14, 30, 62, 122, 182]);
+        assert!(!r.due(false));
+        assert!(r.due(true), "a new request starts over");
+    }
     #[test]
     fn denominator_and_pid_reuse() {
         let a = json!({"cpu_busy":1,"cpu_total":100,"wing":[{"start":4,"pid":5,"cpu_ticks":1}]});

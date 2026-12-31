@@ -105,6 +105,33 @@ function Get-WingTaskManagerState {
   $label=if($present){if($ours){'Argus (Wing)'}else{'Argus (external)'}}elseif($handler){'other or incomplete'}else{'Windows'}
   [pscustomobject]@{Owner=$owner;Route=$ours;Service=$managed;Ready=$present;Folder=$path;Label=$label;Conflict=([bool]$handler -and !$matchesRoute)}
 }
+# Windows puts the approval prompt in front only for the window that the user is working in.
+# This script has no window of its own, and a prompt behind the taskbar is easily missed.
+function Start-WingElevated([string]$File,[object[]]$Arguments) {
+  if(!('Wing.Front' -as [type])){
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; namespace Wing { public static class Front { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); } }'
+  }
+  $info=[Diagnostics.ProcessStartInfo]::new($File,($Arguments -join ' '))
+  $info.Verb='runas';$info.UseShellExecute=$true;$info.WindowStyle='Hidden'
+  $info.ErrorDialog=$true
+  $info.ErrorDialogParentHandle=[Wing.Front]::GetForegroundWindow()
+  try{[Diagnostics.Process]::Start($info)}
+  catch [ComponentModel.Win32Exception]{
+    if($_.Exception.NativeErrorCode -ne 1223){throw}
+    throw (Local-Label 'The administrator approval was declined.|관리자 승인을 받지 못했습니다.')
+  }
+}
+function Get-WingSetupProblem([int]$code) {
+  switch($code){
+    5 {Local-Label 'The approval came from another Windows account. Sign in with an administrator account.|다른 Windows 계정으로 승인했습니다. 관리자 계정으로 로그인한 뒤 다시 시도하세요.'}
+    13 {Local-Label 'The setup files are damaged. Download the installer again.|설치 파일이 손상됐습니다. 설치 파일을 다시 내려받으세요.'}
+    21 {Local-Label 'Another Windows account already uses the Task Manager integration.|다른 Windows 계정이 이미 작업 관리자 연결을 사용하고 있습니다.'}
+    22 {Local-Label 'Another program replaces Task Manager. It was left alone.|다른 프로그램이 작업 관리자를 대신하고 있어 그대로 두었습니다.'}
+    23 {Local-Label 'Argus was installed separately. Its service was left alone.|따로 설치한 Argus가 있어 서비스를 그대로 두었습니다.'}
+    32 {Local-Label 'The vendor startup items could not be changed.|제조사 자동 실행 항목을 바꾸지 못했습니다.'}
+    default {(Local-Label 'The administrator step did not finish.|관리자 설정을 마치지 못했습니다.')+" ($code)"}
+  }
+}
 function Sync-WingMachine([bool]$Maintenance,[bool]$Argus,[ValidateSet('keep','vendors-on','vendors-off')][string]$Vendor='keep',[ValidateSet('keep','normal','saver','extreme')][string]$Edge='keep'){
   $state=Get-WingTaskManagerState
   $keeper=if($Maintenance -and !(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue)){'install'}else{'skip'}
@@ -121,51 +148,59 @@ function Sync-WingMachine([bool]$Maintenance,[bool]$Argus,[ValidateSet('keep','v
   if($keeper -ne 'skip' -or $route -ne 'keep' -or $Vendor -ne 'keep' -or $Edge -ne 'keep'){
     $exe=Join-Path $Root 'wing-setup.exe'
     $hash=([IO.File]::ReadAllText((Join-Path $Root 'inventory.json'))|ConvertFrom-Json).'wing-setup.exe'
-    if(!$hash -or (Get-WingSha256 $exe) -ine $hash){throw 'Wing setup integrity check failed'}
+    if(!$hash -or (Get-WingSha256 $exe) -ine $hash){throw (Get-WingSetupProblem 13)}
     $caller=[Diagnostics.Process]::GetCurrentProcess()
     $params=@($keeper,$route,$state.Owner,$caller.Id,$caller.StartTime.ToFileTimeUtc())
     if($Vendor -ne 'keep' -or $Edge -ne 'keep'){$params+=@($Vendor,$Edge)}
-    $run=Start-Process -FilePath $exe -Verb RunAs -WindowStyle Hidden -ArgumentList $params -PassThru
-    try{$run.WaitForExit();if($run.ExitCode -ne 0){throw "Wing integration incomplete ($($run.ExitCode)). Run aw status."}}
-    finally{$run.Dispose();$caller.Dispose()}
+    Write-WingStep 'Windows asks for one administrator approval. Choose Yes.|Windows가 관리자 승인을 한 번 묻습니다. "예"를 눌러 주세요.'
+    $run=$null
+    try{
+      $run=Start-WingElevated $exe $params
+      $run.WaitForExit()
+      if($run.ExitCode -ne 0){throw (Get-WingSetupProblem $run.ExitCode)}
+    }finally{if($run){$run.Dispose()};$caller.Dispose()}
     $state=Get-WingTaskManagerState
   }
-  if($Maintenance -and !(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue)){throw 'Wing service missing'}
-  if($Argus -and !$state.Ready){throw 'Task Manager registration unavailable. Existing handler retained.'}
-  if(!$Argus -and ($state.Route -or $state.Service)){throw 'Task Manager restore pending. Retaining the installation.'}
+  if($Maintenance -and !(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue)){throw (Local-Label 'The Wing service was not installed.|Wing 서비스가 설치되지 않았습니다.')}
+  if($Argus -and !$state.Ready){throw (Get-WingSetupProblem $(if($state.Conflict){22}else{31}))}
+  if(!$Argus -and ($state.Route -or $state.Service)){throw (Local-Label 'The Windows Task Manager is not restored yet.|Windows 작업 관리자를 아직 되돌리지 못했습니다.')}
 }
+# The one step of setup that needs an administrator.
 function Enable-WingMaintenance([ValidateSet('keep','vendors-on')][string]$Vendor='keep') {
   if(!$cfg){throw 'No Wing profile'}
-  $script:MachineIntegrated=$false
   try{Repair-WingOpenCommands $cfg}catch{Write-Warning $_.Exception.Message}
-  $search=$cfg.files -eq '1' -and $cfg.name_index -eq '1' -and $cfg.menu -eq '1' -and $cfg.bar -eq '1'
-  $ready=$false
-  $modeFile=Join-Path $HomeDir 'power-mode'
-  $edge='keep'
-  if(!(Test-Path -LiteralPath $modeFile)){$edge='saver'}
-  Sync-WingMachine $search ($cfg.argus -eq '1') $Vendor $edge
-  if($search -and (Own-Process $Bar)){
-    try{Initialize-WingCloudNames; & $Aw __probe; $ready=$LASTEXITCODE -eq 0}
-    catch{Write-Warning $_.Exception.Message}
-  }
+  $edge=if(Test-Path -LiteralPath (Join-Path $HomeDir 'power-mode')){'keep'}else{'saver'}
+  Sync-WingMachine (Test-WingSearch $cfg) ($cfg.argus -eq '1') $Vendor $edge
   if($edge -eq 'saver'){& "$Root\power.ps1" -Action initialize | Out-Null}
   if($Vendor -eq 'vendors-on'){& "$Root\power.ps1" -Action record-vendors | Out-Null}
-  $script:MachineIntegrated=$true
-  if(!$search){return}
-  if(!$ready){throw 'RustyFiles search not ready. Existing search retained.'}
-  & $Aw __reduce
-  if($LASTEXITCODE){throw 'Search migration failed. Check aw health.'}
+}
+function Test-WingSearch($c) {$c.files -eq '1' -and $c.name_index -eq '1' -and $c.menu -eq '1' -and $c.bar -eq '1'}
+# Windows Search stops only after RustyFiles has found a test file. The first index of a large disk
+# takes minutes. Setup waits for a moment only: the resident part of Wing tries again.
+function Enable-WingSearch {
+  $pending=Join-Path $HomeDir 'search-pending'
+  if([IO.File]::Exists($pending)){[IO.File]::Delete($pending)}
+  if(Own-Process $Bar){
+    Write-WingStep 'Checking the file name index.|파일 이름 색인을 확인합니다.'
+    Initialize-WingCloudNames
+    & $Aw __reduce
+    if(!$LASTEXITCODE){return}
+  }
+  [IO.File]::WriteAllText($pending,'1')
+  Write-WingStep 'The file name index is not ready yet. Windows Search stays on until it is, and Wing switches over by itself.|파일 이름 색인이 아직 준비되지 않았습니다. 그때까지 Windows 검색을 그대로 쓰고, 준비되면 Wing이 알아서 전환합니다.'
 }
 function Install-WingKeeper {
   $service=Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue
   if(!$service){
     $owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $exe=Join-Path $Root 'wing-keeper.exe'
-    $proc=Start-Process -FilePath $exe -Verb RunAs -WindowStyle Hidden -ArgumentList @('install',$owner) -PassThru -Wait
-    if($proc.ExitCode -ne 0 -or !(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue)){throw 'Wing service installation incomplete'}
+    $run=Start-WingElevated $exe @('install',$owner)
+    try{$run.WaitForExit();$code=$run.ExitCode}finally{$run.Dispose()}
+    if($code -ne 0 -or !(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue)){throw (Get-WingSetupProblem $code)}
   }
 }
 function Restore-WingMaintenance {
+  if([IO.File]::Exists("$HomeDir\search-pending")){[IO.File]::Delete("$HomeDir\search-pending")}
   if(Test-Path -LiteralPath "$HomeDir\search-owner.json"){
     & $Aw restore search
     if($LASTEXITCODE){throw 'Search restore pending. Kept recovery files.'}
@@ -176,7 +211,7 @@ function Show-WingDashboard {
   Add-Type -AssemblyName System.Drawing
   [Windows.Forms.Application]::EnableVisualStyles()
   $form=New-Object Windows.Forms.Form
-  $form.Text='Achmage Wing 1.5.0  ·  자원 관리'
+  $form.Text=[string](& $Aw --version)+'  ·  자원 관리'
   $form.StartPosition='CenterScreen'; $form.AutoScaleMode='Dpi'
   $form.Font=New-Object Drawing.Font('Malgun Gothic',10)
   $form.ClientSize=New-Object Drawing.Size(790,650)
@@ -254,10 +289,15 @@ function Show-WingDashboard {
 }
 
 
-# Retire only unchanged payload files at the expected sibling. Unknown files stay put.
+# Retire only unchanged payload files at the expected siblings. Unknown files stay put.
 function Complete-WingUpgrade {
-  $old=$Root+'.wing-backup'
-  if($Root -ine (Join-Path $env:LOCALAPPDATA 'Programs\Achmage Wing') -or !(Test-Path -LiteralPath "$old\inventory.json")){return}
+  $live=Join-Path $env:LOCALAPPDATA 'Programs\Achmage Wing'
+  if($Root -ine $live){return}
+  Clear-WingFolder ($live+'.wing-backup')
+  foreach($n in 1..9){Clear-WingFolder ($live+".wing-left-$n")}
+}
+function Clear-WingFolder([string]$old) {
+  if(!(Test-Path -LiteralPath "$old\inventory.json")){return}
   if((Get-Item -LiteralPath $old).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected previous install link'}
   $dirs=New-Object 'Collections.Generic.HashSet[string]'
   $files=@()
@@ -283,4 +323,33 @@ function Complete-WingUpgrade {
   foreach($d in ($dirs|Sort-Object Length -Descending)){
     if([IO.Directory]::Exists($d) -and ![IO.Directory]::GetFileSystemEntries($d).Length){[IO.Directory]::Delete($d)}
   }
+}
+# True for a folder that holds a whole installation.
+function Test-WingFolder([string]$folder) {
+  if(![IO.File]::Exists("$folder\inventory.json")){return $false}
+  $names=([IO.File]::ReadAllText("$folder\inventory.json")|ConvertFrom-Json).psobject.Properties.Name
+  !@($names|Where-Object {![IO.File]::Exists((Join-Path $folder $_))}).Count
+}
+# Frees the names that setup needs. What an earlier run left there never stops this one.
+function Clear-WingWay([string]$live) {
+  foreach($old in ($live+'.wing-backup'),$live){
+    # A complete installation is not in the way. Setup replaces it.
+    if(![IO.Directory]::Exists($old) -or ($old -eq $live -and (Test-WingFolder $old))){continue}
+    Clear-WingFolder $old
+    if(![IO.Directory]::Exists($old)){continue}
+    if(![IO.Directory]::GetFileSystemEntries($old).Length){[IO.Directory]::Delete($old);continue}
+    $n=1
+    while([IO.Directory]::Exists($live+".wing-left-$n")){$n++}
+    [IO.Directory]::Move($old,($live+".wing-left-$n"))
+    Write-WingStep "Files that do not belong to Wing were moved to $live.wing-left-$n|Wing에 속하지 않는 파일은 $live.wing-left-$n 폴더로 옮겼습니다."
+  }
+}
+# The staging folder belongs to setup alone. Files of an earlier version there would never be removed.
+function Clear-WingStage([string]$stage) {
+  $names=([IO.File]::ReadAllText("$stage\inventory.json")|ConvertFrom-Json).psobject.Properties.Name.Replace('/','\')
+  foreach($file in @(Get-ChildItem -LiteralPath $stage -File -Force -Recurse)){
+    $name=$file.FullName.Substring($stage.Length+1)
+    if($name -notin $names -and $name -notin 'inventory.json','Uninstall.exe','WingCheck.exe'){[IO.File]::Delete($file.FullName)}
+  }
+  Clear-WingEmpty $stage
 }

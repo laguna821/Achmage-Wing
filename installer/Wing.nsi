@@ -2,10 +2,13 @@ Unicode True
 !include MUI2.nsh
 !include x64.nsh
 !include LogicLib.nsh
+!include FileFunc.nsh
+!include WordFunc.nsh
 !ifndef VERSION
 !define VERSION "1.5.0"
 !endif
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AchmageWing"
+!define DATA "$LOCALAPPDATA\Achmage\Wing"
 Name "Achmage Wing"
 VIProductVersion "1.5.0.0"
 VIAddVersionKey /LANG=1033 "ProductName" "Achmage Wing"
@@ -20,12 +23,24 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 16
 ShowInstDetails show
 ShowUninstDetails show
+Var WasUpgrade
+Var OldVersion
+Var Mode
+Var Intro
+Var Reason
+Var Result
+Var Moved
+Var Box
 !define MUI_ABORTWARNING
+!define MUI_WELCOMEPAGE_TEXT "$Intro$(WelcomeText)"
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW WelcomeShow
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE WelcomeLeave
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "..\LICENSE"
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_TEXT "$Result"
 !insertmacro MUI_PAGE_FINISH
-!insertmacro MUI_UNPAGE_CONFIRM
+UninstPage custom un.Confirm un.ConfirmLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
 !insertmacro MUI_LANGUAGE "Korean"
@@ -36,20 +51,73 @@ LangString OldWindows ${LANG_KOREAN} "Windows 10 1809(빌드 17763) 이상 또�
 LangString OldWindows ${LANG_ENGLISH} "Windows 10 1809 (build 17763) or later, or Windows 11, is required. Detected build $0."
 LangString UnknownWindows ${LANG_KOREAN} "Windows 빌드 번호를 확인할 수 없습니다. winver에서 버전을 확인하세요."
 LangString UnknownWindows ${LANG_ENGLISH} "Unable to read the Windows build. Check the version with winver."
-LangString CloseApps ${LANG_KOREAN} "복원을 마치지 못했습니다. 작업을 저장하고 Wing 앱과 녹화를 닫은 후 다시 시도하세요. 복구에 필요한 파일을 보존했습니다."
-LangString CloseApps ${LANG_ENGLISH} "Restore was not completed. Save your work and close Wing apps or recordings before retrying. Recovery files were retained."
-LangString SetupFailed ${LANG_KOREAN} "연결하지 못했습니다. 기존 설정으로 복원을 시도했습니다. 설정 또는 앱 제거에서 다시 확인하세요."
-LangString SetupFailed ${LANG_ENGLISH} "Could not apply integrations. Restoration was attempted. Review Wing settings or Installed apps."
-!include FileFunc.nsh
-Var WasUpgrade
-Var OldVersion
-Var Mode
+LangString NotAsAdmin ${LANG_KOREAN} "설치 파일이 관리자 권한으로 실행됐습니다. 이대로 설치하면 작업 표시줄과 앱이 모두 관리자 권한으로 켜집니다.$\r$\n$\r$\n설치 파일을 두 번 눌러 다시 실행하세요. 관리자 승인은 설치 중에 한 번 묻습니다."
+LangString NotAsAdmin ${LANG_ENGLISH} "Setup was started with administrator rights. The taskbar and every app would run with them too.$\r$\n$\r$\nStart setup again with a double-click. It asks for one approval when it needs it."
+LangString OtherFolder ${LANG_KOREAN} "Wing이 다른 폴더에 설치돼 있습니다. 먼저 Windows 설정의 앱에서 제거하세요.$\r$\n$\r$\n$0"
+LangString OtherFolder ${LANG_ENGLISH} "Wing is installed in another folder. Remove it in Installed apps first.$\r$\n$\r$\n$0"
+LangString NewerVersion ${LANG_KOREAN} "더 새로운 버전($OldVersion)이 설치돼 있습니다. ${VERSION}을(를) 설치하려면 먼저 Windows 설정의 앱에서 Wing을 제거하세요."
+LangString NewerVersion ${LANG_ENGLISH} "A newer version ($OldVersion) is installed. To install ${VERSION}, remove Wing in Installed apps first."
+LangString UpgradeIntro ${LANG_KOREAN} "설치된 $OldVersion 버전을 ${VERSION} 버전으로 바꿉니다. 지금 설정은 그대로 둡니다.$\r$\n$\r$\n"
+LangString UpgradeIntro ${LANG_ENGLISH} "Setup replaces version $OldVersion with ${VERSION} and keeps your settings.$\r$\n$\r$\n"
+LangString WelcomeText ${LANG_KOREAN} "라이선스에 동의하면 끝까지 자동으로 설치합니다.$\r$\n$\r$\n• 관리자 승인을 한 번 묻습니다. '예'를 눌러 주세요.$\r$\n$\r$\n• 문서, 사진, 음악 파일을 Wing 앱으로 열게 바꿉니다. 앱 선택 창이 잠깐씩 열리니 그동안 마우스와 키보드를 쓰지 마세요.$\r$\n$\r$\n• 작업 관리자는 Argus가 대신합니다. 파일 검색도 Wing이 맡고 Windows 검색 서비스는 멈춥니다.$\r$\n$\r$\nWindows 설정의 앱에서 Wing을 제거하면 이전 상태로 돌아갑니다."
+LangString WelcomeText ${LANG_ENGLISH} "After you accept the license, setup runs to the end by itself.$\r$\n$\r$\n• It asks for one administrator approval. Choose Yes.$\r$\n$\r$\n• Documents, pictures and music open in Wing apps. App windows of Windows open for a moment each. Please leave the mouse and keyboard alone until then.$\r$\n$\r$\n• Argus replaces Task Manager. Wing also takes over file search and stops the Windows Search service.$\r$\n$\r$\nRemove Wing in Installed apps to return to the earlier state."
+LangString ChooseFeatures ${LANG_KOREAN} "기능을 직접 고르기"
+LangString ChooseFeatures ${LANG_ENGLISH} "Let me choose the features"
+LangString StepFiles ${LANG_KOREAN} "파일을 복사합니다."
+LangString StepFiles ${LANG_ENGLISH} "Copying files."
+LangString StepStage ${LANG_KOREAN} "설치할 자리를 준비합니다."
+LangString StepStage ${LANG_ENGLISH} "Preparing the installation folder."
+LangString StepUndo ${LANG_KOREAN} "설치 전 상태로 되돌립니다."
+LangString StepUndo ${LANG_ENGLISH} "Returning to the earlier state."
+LangString FolderInUse ${LANG_KOREAN} "설치 폴더를 다른 프로그램이 사용하고 있습니다. $LOCALAPPDATA\Programs\Achmage Wing"
+LangString FolderInUse ${LANG_ENGLISH} "Another program is using the installation folder. $LOCALAPPDATA\Programs\Achmage Wing"
+LangString NoReason ${LANG_KOREAN} "자세한 기록: ${DATA}\setup.log"
+LangString NoReason ${LANG_ENGLISH} "Details: ${DATA}\setup.log"
+LangString Cancelled ${LANG_KOREAN} "설치를 취소했습니다. 바뀐 것은 없습니다."
+LangString Cancelled ${LANG_ENGLISH} "Setup was cancelled. Nothing was changed."
+LangString SetupFailed ${LANG_KOREAN} "설치하지 못해 이전 상태로 되돌렸습니다.$\r$\n$\r$\n$Reason"
+LangString SetupFailed ${LANG_ENGLISH} "Setup could not finish and returned to the earlier state.$\r$\n$\r$\n$Reason"
+LangString SetupPending ${LANG_KOREAN} "설치하지 못했고 되돌리지 못한 항목이 있습니다. 설치 파일을 다시 실행하면 이어서 정리합니다.$\r$\n$\r$\n$Reason"
+LangString SetupPending ${LANG_ENGLISH} "Setup could not finish or return to the earlier state completely. Run it again to continue.$\r$\n$\r$\n$Reason"
+LangString FinishFailed ${LANG_KOREAN} "Wing을 설치했지만 마지막 단계가 남았습니다.$\r$\n$\r$\n$Reason$\r$\n$\r$\n다시 시도할까요? 취소해도 작업 표시줄, 단축키와 앱은 그대로 쓸 수 있습니다."
+LangString FinishFailed ${LANG_ENGLISH} "Wing is installed, but the last step is still open.$\r$\n$\r$\n$Reason$\r$\n$\r$\nTry again? If you cancel, the taskbar, shortcuts and apps keep working."
+LangString Installed ${LANG_KOREAN} "설치가 끝났습니다. 바로 눌러 보세요.$\r$\n$\r$\nWin+E   파일 관리자$\r$\nWin+Shift+S   화면 캡처$\r$\nWin+Shift+R   화면 녹화$\r$\nCtrl+Shift+Esc   작업 관리자(Argus)$\r$\n$\r$\n화면이 이상하면 Win+Ctrl+Esc를 누르세요. 원래 Windows 바탕 화면으로 돌아갑니다."
+LangString Installed ${LANG_ENGLISH} "Setup is complete. Try these right away.$\r$\n$\r$\nWin+E   file manager$\r$\nWin+Shift+S   screen capture$\r$\nWin+Shift+R   screen recording$\r$\nCtrl+Shift+Esc   task manager (Argus)$\r$\n$\r$\nIf the screen looks wrong, press Win+Ctrl+Esc to return to the Windows desktop."
+LangString Unfinished ${LANG_KOREAN} "Wing을 설치했습니다. 작업 관리자 교체와 검색 전환은 남아 있습니다.$\r$\n$\r$\n$Reason$\r$\n$\r$\n시작 메뉴에서 Repair Wing을 열고 승인 창에서 $\"예$\"를 누르면 이어서 마칩니다."
+LangString Unfinished ${LANG_ENGLISH} "Wing is installed. Task Manager and search are not switched yet.$\r$\n$\r$\n$Reason$\r$\n$\r$\nOpen Repair Wing in the Start menu and approve the prompt to complete this."
+LangString RemoveTitle ${LANG_KOREAN} "Achmage Wing 제거"
+LangString RemoveTitle ${LANG_ENGLISH} "Remove Achmage Wing"
+LangString RemoveSubtitle ${LANG_KOREAN} "설치 전 상태로 되돌립니다."
+LangString RemoveSubtitle ${LANG_ENGLISH} "Return to the state before Wing."
+LangString RemoveText ${LANG_KOREAN} "작업 표시줄, 단축키, 작업 관리자, Windows 검색과 기본 앱을 설치 전으로 되돌리고 Wing을 지웁니다.$\r$\n$\r$\n• 열려 있는 Wing 앱을 닫습니다. 저장하지 않은 작업을 먼저 저장하세요.$\r$\n$\r$\n• 관리자 승인을 한 번 묻습니다. '예'를 눌러 주세요.$\r$\n$\r$\n• 기본 앱을 되돌리는 동안 앱 선택 창이 잠깐씩 열릴 수 있습니다."
+LangString RemoveText ${LANG_ENGLISH} "This returns the taskbar, shortcuts, Task Manager, Windows Search and default apps to the state before Wing, and then removes Wing.$\r$\n$\r$\n• Open Wing apps are closed. Save your work first.$\r$\n$\r$\n• Windows asks for one administrator approval. Choose Yes.$\r$\n$\r$\n• App windows of Windows may open for a moment while the default apps return."
+LangString RemoveAll ${LANG_KOREAN} "작업 표시줄, 파일 관리자, Argus의 설정까지 삭제"
+LangString RemoveAll ${LANG_ENGLISH} "Also delete the settings of the taskbar, file manager and Argus"
+LangString RemoveFailed ${LANG_KOREAN} "아직 제거하지 않았습니다. 복구에 필요한 파일을 그대로 두었습니다.$\r$\n$\r$\n$Reason$\r$\n$\r$\n다시 시도할까요?"
+LangString RemoveFailed ${LANG_ENGLISH} "Wing is not removed yet. The files needed for recovery were kept.$\r$\n$\r$\n$Reason$\r$\n$\r$\nTry again?"
+LangString NotOwned ${LANG_KOREAN} "이 폴더의 Wing은 설치 정보와 맞지 않아 제거하지 않았습니다. $INSTDIR"
+LangString NotOwned ${LANG_ENGLISH} "This folder does not match the installed Wing and was left alone. $INSTDIR"
 ; Abort in .onInit alone exits before the first page, with no visible reason.
 !macro StopBeforeInstall text code
   MessageBox MB_OK|MB_ICONSTOP '${text}' /SD IDOK
   SetErrorLevel ${code}
   Abort
 !macroend
+Function WelcomeShow
+  ${NSD_CreateCheckbox} 120u 178u 195u 12u "$(ChooseFeatures)"
+  Pop $Box
+  SetCtlColors $Box "" "${MUI_BGCOLOR}"
+  ${If} $Mode == "configure"
+    ${NSD_Check} $Box
+  ${EndIf}
+FunctionEnd
+Function WelcomeLeave
+  StrCpy $Mode "install"
+  ${NSD_GetState} $Box $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $Mode "configure"
+  ${EndIf}
+FunctionEnd
 Function .onInit
   ${IfNot} ${IsNativeAMD64}
     !insertmacro StopBeforeInstall "$(WrongArch)" 1633
@@ -73,51 +141,77 @@ Function .onInit
     Quit
   ${EndIf}
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Achmage Wing"
-  StrCpy $WasUpgrade "0"
-  StrCpy $Mode "configure"
+  ; No questions unless asked for: /CUSTOM or the box on the first page.
+  StrCpy $Mode "install"
+  ClearErrors
+  ${GetOptions} $1 "/CUSTOM" $2
+  ${IfNot} ${Errors}
+    StrCpy $Mode "configure"
+  ${EndIf}
+  ${If} ${Silent}
+    System::Call 'kernel32::SetEnvironmentVariable(t "WING_SILENT", t "1")'
+  ${EndIf}
+  ; 2 is TokenElevationTypeFull: this user normally works without administrator rights.
+  System::Call 'kernel32::GetCurrentProcess() p .r2'
+  System::Call 'advapi32::OpenProcessToken(p r2, i 8, *p .r3)'
+  System::Call 'advapi32::GetTokenInformation(p r3, i 18, *i 0 .r4, i 4, *i .r5)'
+  System::Call 'kernel32::CloseHandle(p r3)'
+  ${If} $4 = 2
+    !insertmacro StopBeforeInstall "$(NotAsAdmin)" 1603
+  ${EndIf}
   ReadRegStr $0 HKCU "${UNKEY}" "InstallLocation"
-  IfFileExists "$INSTDIR.wing-next\*.*" 0 +2
-    Call StagedInstall
-  IfFileExists "$INSTDIR.wing-backup\*.*" 0 +2
-    Call PreviousInstall
   ${If} $0 != ""
+  ${AndIf} $0 != $INSTDIR
+  ${AndIf} ${FileExists} "$0\aw.exe"
+    !insertmacro StopBeforeInstall "$(OtherFolder)" 1603
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\aw.exe"
     ReadRegStr $OldVersion HKCU "${UNKEY}" "DisplayVersion"
-    ${If} $0 != $INSTDIR
-      !insertmacro StopBeforeInstall "Unexpected installation path. Check Installed apps." 1603
+    ; Every older version can be replaced. 1.0.0-dev.1 counts as 1.0.0.
+    ${WordFind} "$OldVersion" "-" "+1" $1
+    ${VersionCompare} "$1" "${VERSION}" $2
+    ${If} $2 == "1"
+      !insertmacro StopBeforeInstall "$(NewerVersion)" 1638
     ${EndIf}
-    ${If} $OldVersion != "1.0.0-dev.1"
-    ${AndIf} $OldVersion != "1.0.0"
-    ${AndIf} $OldVersion != "1.1.0"
-    ${AndIf} $OldVersion != "1.1.1"
-    ${AndIf} $OldVersion != "1.1.2"
-    ${AndIf} $OldVersion != "1.1.3"
-    ${AndIf} $OldVersion != "1.2.0"
-    ${AndIf} $OldVersion != "1.3.0"
-    ${AndIf} $OldVersion != "1.4.0"
-    ${AndIf} $OldVersion != "1.5.0"
-      !insertmacro StopBeforeInstall "Unsupported Wing version $OldVersion. Install a matching or newer release." 1638
+    ${If} $OldVersion != ""
+      StrCpy $Intro "$(UpgradeIntro)"
     ${EndIf}
-    StrCpy $WasUpgrade "1"
-    StrCpy $Mode "upgrade"
-  ${Else}
-    IfFileExists "$SMPROGRAMS\Achmage Wing\*.*" 0 +2
-      Call ExistingMenu
-    IfFileExists "$INSTDIR\*.*" 0 +2
-      Call ExistingFolder
   ${EndIf}
 FunctionEnd
-Function StagedInstall
-  !insertmacro StopBeforeInstall "An unfinished Wing upgrade needs recovery. Check $INSTDIR.wing-next" 1603
+; wing.ps1 leaves one line here when a step fails.
+!macro ReadReason un
+Function ${un}ReadReason
+  StrCpy $Reason ""
+  ClearErrors
+  FileOpen $9 "${DATA}\setup-error.txt" r
+  ${IfNot} ${Errors}
+    FileReadUTF16LE $9 $Reason
+    FileClose $9
+  ${EndIf}
+  ${If} $Reason == ""
+    StrCpy $Reason "$(NoReason)"
+  ${EndIf}
 FunctionEnd
-Function PreviousInstall
-  !insertmacro StopBeforeInstall "A previous installation was retained. Check $INSTDIR.wing-backup" 1603
-FunctionEnd
-Function ExistingMenu
-  !insertmacro StopBeforeInstall "An existing Start menu folder was found. Check $SMPROGRAMS\Achmage Wing" 1603
-FunctionEnd
-Function ExistingFolder
-  !insertmacro StopBeforeInstall "The installation folder is not empty. Check $INSTDIR" 1603
-FunctionEnd
+!macroend
+!insertmacro ReadReason ""
+!insertmacro ReadReason "un."
+!macro WriteRegistration version
+  WriteRegStr HKCU "${UNKEY}" "DisplayName" "Achmage Wing"
+  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${version}"
+  WriteRegStr HKCU "${UNKEY}" "Publisher" "Achmage"
+  WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\aw.exe"
+  WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
+  CreateDirectory "$SMPROGRAMS\Achmage Wing"
+  CreateShortcut "$SMPROGRAMS\Achmage Wing\Wing Settings.lnk" "$INSTDIR\wing-session.exe" "settings"
+  CreateShortcut "$SMPROGRAMS\Achmage Wing\Restore Windows.lnk" "$INSTDIR\wing-session.exe" "rescue"
+  CreateShortcut "$SMPROGRAMS\Achmage Wing\Start Wing.lnk" "$INSTDIR\wing-session.exe" "start"
+  CreateShortcut "$SMPROGRAMS\Achmage Wing\Wing Check.lnk" "$INSTDIR\WingCheck.exe"
+  CreateShortcut "$SMPROGRAMS\Achmage Wing\Repair Wing.lnk" "$INSTDIR\wing-session.exe" "repair"
+  CreateShortcut "$SMPROGRAMS\Achmage Wing\Wing Default Apps.lnk" "$INSTDIR\wing-session.exe" "defaults"
+!macroend
 !macro ClearRegistration
   Delete "$SMPROGRAMS\Achmage Wing\Wing Settings.lnk"
   Delete "$SMPROGRAMS\Achmage Wing\Restore Windows.lnk"
@@ -132,101 +226,180 @@ FunctionEnd
   nsExec::ExecToLog '"${path}\aw.exe" ${action}'
   Pop $0
 !macroend
+; A virus scanner may hold files that were written a moment ago. Try for ten seconds.
+!macro MoveFolder from to
+  StrCpy $Moved "0"
+  ${ForEach} $9 1 40 + 1
+    ClearErrors
+    Rename "${from}" "${to}"
+    ${IfNot} ${Errors}
+      StrCpy $Moved "1"
+      ${ExitFor}
+    ${EndIf}
+    Sleep 250
+  ${Next}
+!macroend
 Section "Achmage Wing"
   SetRegView 64
   SetShellVarContext current
+  ; An upgrade that stopped between two renames. Go on from the version before it.
+  ${IfNot} ${FileExists} "$INSTDIR\*.*"
+  ${AndIf} ${FileExists} "$INSTDIR.wing-backup\inventory.json"
+    Rename "$INSTDIR.wing-backup" "$INSTDIR"
+  ${EndIf}
+  DetailPrint "$(StepFiles)"
+  SetDetailsPrint textonly
   SetOutPath "$INSTDIR.wing-next"
-  SetOverwrite off
+  SetOverwrite on
   File /r "..\out\payload\*.*"
   WriteUninstaller "$INSTDIR.wing-next\Uninstall.exe"
   SetOutPath "$TEMP"
-  ${If} $WasUpgrade == "1"
-    !insertmacro WingRun "$INSTDIR.wing-next" "stage"
-    StrCmp $0 "0" +2
-      Goto discard
-    ClearErrors
-    Rename "$INSTDIR" "$INSTDIR.wing-backup"
-    IfErrors restart
+  SetDetailsPrint both
+  DetailPrint "$(StepStage)"
+  !insertmacro WingRun "$INSTDIR.wing-next" "stage"
+  ${If} $0 != "0"
+    Call ReadReason
+    ; The step may have stopped the installed version already. That one starts with its own scripts.
+    StrCpy $1 "1"
+    IfFileExists "$INSTDIR\aw.exe" restart discard
   ${EndIf}
-  ClearErrors
-  Rename "$INSTDIR.wing-next" "$INSTDIR"
-  IfErrors recover
+  ; stage leaves a complete installation in place and moves anything else out of the way.
+  StrCpy $WasUpgrade "0"
+  ${If} ${FileExists} "$INSTDIR\*.*"
+    StrCpy $WasUpgrade "1"
+    !insertmacro MoveFolder "$INSTDIR" "$INSTDIR.wing-backup"
+    ${If} $Moved == "0"
+      StrCpy $Reason "$(FolderInUse)"
+      Goto restart
+    ${EndIf}
+  ${EndIf}
+  !insertmacro MoveFolder "$INSTDIR.wing-next" "$INSTDIR"
+  ${If} $Moved == "0"
+    StrCpy $Reason "$(FolderInUse)"
+    Goto previous
+  ${EndIf}
+  ; From here on, Installed apps can remove whatever setup got to do.
+  !insertmacro WriteRegistration "${VERSION}"
   !insertmacro WingRun "$INSTDIR" "$Mode"
-  StrCmp $0 0 register
+  StrCmp $0 "0" connected
+  ; 2 means that the user closed the window with the features.
+  StrCpy $1 $0
+  Call ReadReason
+  DetailPrint "$(StepUndo)"
+  StrCpy $0 "0"
   ${If} $WasUpgrade == "1"
     !insertmacro WingRun "$INSTDIR" "recover"
-    StrCmp $0 0 +2
-      Goto pending
-  ${Else}
-    StrCmp $0 2 undo
+  ${ElseIf} $1 != "2"
     !insertmacro WingRun "$INSTDIR" "unregister"
-    StrCmp $0 0 +2
-      Goto pending
   ${EndIf}
-  undo:
-    ClearErrors
-    Rename "$INSTDIR" "$INSTDIR.wing-next"
-    IfErrors pending
-  recover:
-    ${If} $WasUpgrade == "1"
-      ClearErrors
-      Rename "$INSTDIR.wing-backup" "$INSTDIR"
-      IfErrors pending
-      restart:
-      !insertmacro WingRun "$INSTDIR" "start"
-    ${EndIf}
+  StrCmp $0 "0" 0 pending
+  !insertmacro MoveFolder "$INSTDIR" "$INSTDIR.wing-next"
+  StrCmp $Moved "1" 0 pending
+  !insertmacro ClearRegistration
+  previous:
+  ${If} $WasUpgrade == "1"
+    !insertmacro MoveFolder "$INSTDIR.wing-backup" "$INSTDIR"
+    StrCmp $Moved "1" 0 pending
+    !insertmacro WriteRegistration "$OldVersion"
+    restart:
+    !insertmacro WingRun "$INSTDIR" "start"
+  ${EndIf}
   discard:
     StrCpy $INSTDIR "$INSTDIR.wing-next"
     !include "..\out\remove.nsh"
     Delete "$INSTDIR\Uninstall.exe"
     RMDir "$INSTDIR"
-  pending:
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$(SetupFailed)" /SD IDOK
+    ${If} $1 == "2"
+      MessageBox MB_OK|MB_ICONINFORMATION "$(Cancelled)" /SD IDOK
+    ${Else}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(SetupFailed)" /SD IDOK
+    ${EndIf}
     SetErrorLevel 1
     Abort
-  register:
-  WriteRegStr HKCU "${UNKEY}" "DisplayName" "Achmage Wing"
-  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNKEY}" "Publisher" "Achmage"
-  WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
-  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\aw.exe"
-  WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
-  WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
-  CreateDirectory "$SMPROGRAMS\Achmage Wing"
-  CreateShortcut "$SMPROGRAMS\Achmage Wing\Wing Settings.lnk" "$INSTDIR\wing-session.exe" "settings"
-  CreateShortcut "$SMPROGRAMS\Achmage Wing\Restore Windows.lnk" "$INSTDIR\wing-session.exe" "rescue"
-  CreateShortcut "$SMPROGRAMS\Achmage Wing\Start Wing.lnk" "$INSTDIR\wing-session.exe" "start"
-  CreateShortcut "$SMPROGRAMS\Achmage Wing\Wing Check.lnk" "$INSTDIR\WingCheck.exe"
-  CreateShortcut "$SMPROGRAMS\Achmage Wing\Repair Wing.lnk" "$INSTDIR\wing-session.exe" "repair"
-  CreateShortcut "$SMPROGRAMS\Achmage Wing\Wing Default Apps.lnk" "$INSTDIR\wing-session.exe" "defaults"
+  pending:
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(SetupPending)" /SD IDOK
+    SetErrorLevel 1
+    Abort
+  connected:
   SendMessage 0xffff 0x001A 0 "STR:Environment" /TIMEOUT=2000
+  StrCpy $Result "$(Installed)"
   ${GetParameters} $1
   ClearErrors
   ${GetOptions} $1 "/DEFERMAINTENANCE" $2
-  IfErrors +2
-    Goto installed
-  !insertmacro WingRun "$INSTDIR" "finish"
-  StrCmp $0 "0" installed
-  MessageBox MB_OK|MB_ICONEXCLAMATION "Wing 통합 확인 필요 / Some features need attention. Open Wing Check or Repair Wing from Start." /SD IDOK
-  SetErrorLevel 3
-  installed:
+  ${If} ${Errors}
+    finish:
+    ; Windows shows the approval in front only for the program that the user is working in.
+    BringToFront
+    !insertmacro WingRun "$INSTDIR" "finish"
+    ${If} $0 != "0"
+      Call ReadReason
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(FinishFailed)" /SD IDCANCEL IDRETRY finish
+      StrCpy $Result "$(Unfinished)"
+      SetErrorLevel 3
+    ${EndIf}
+  ${EndIf}
   ${If} $WasUpgrade == "1"
     !insertmacro WingRun "$INSTDIR" "retire"
   ${EndIf}
 SectionEnd
+Function un.onInit
+  SetRegView 64
+  StrCpy $Mode "unregister"
+  ${GetParameters} $1
+  ClearErrors
+  ${GetOptions} $1 "/PURGE" $2
+  ${IfNot} ${Errors}
+    StrCpy $Mode "unregister --all"
+  ${EndIf}
+  ${If} ${Silent}
+    System::Call 'kernel32::SetEnvironmentVariable(t "WING_SILENT", t "1")'
+  ${EndIf}
+FunctionEnd
+Function un.Confirm
+  !insertmacro MUI_HEADER_TEXT "$(RemoveTitle)" "$(RemoveSubtitle)"
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateLabel} 0 0 100% 100u "$(RemoveText)"
+  Pop $0
+  ${NSD_CreateCheckbox} 0 112u 100% 12u "$(RemoveAll)"
+  Pop $Box
+  ${If} $Mode != "unregister"
+    ${NSD_Check} $Box
+  ${EndIf}
+  nsDialogs::Show
+FunctionEnd
+Function un.ConfirmLeave
+  StrCpy $Mode "unregister"
+  ${NSD_GetState} $Box $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $Mode "unregister --all"
+  ${EndIf}
+FunctionEnd
 Section "Uninstall"
   SetRegView 64
   SetShellVarContext current
+  ; A setup that stopped early may have left no entry. The folder is always the same.
   ReadRegStr $1 HKCU "${UNKEY}" "InstallLocation"
-  ${If} $1 != $INSTDIR
-    Abort "Wing installation ownership could not be verified."
+  ${If} $1 == ""
+    StrCpy $1 "$LOCALAPPDATA\Programs\Achmage Wing"
   ${EndIf}
-  !insertmacro WingRun "$INSTDIR" "unregister"
-  ${If} $0 != 0
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$(CloseApps)" /SD IDOK
+  ${If} $1 != $INSTDIR
+    MessageBox MB_OK|MB_ICONSTOP "$(NotOwned)" /SD IDOK
     SetErrorLevel 1
     Abort
+  ${EndIf}
+  ; Files go last. Without either of these, only the rest of an earlier removal is left.
+  ${If} ${FileExists} "$INSTDIR\aw.exe"
+  ${OrIf} ${FileExists} "${DATA}\wing.ini"
+    again:
+    BringToFront
+    !insertmacro WingRun "$INSTDIR" "$Mode"
+    ${If} $0 != "0"
+      Call un.ReadReason
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(RemoveFailed)" /SD IDCANCEL IDRETRY again
+      SetErrorLevel 1
+      Abort
+    ${EndIf}
   ${EndIf}
   SendMessage 0xffff 0x001A 0 "STR:Environment" /TIMEOUT=2000
   !insertmacro ClearRegistration

@@ -3,7 +3,7 @@ $project=Split-Path -Parent $PSScriptRoot
 $displayKeys=. "$project\installer\wing.ps1" features
 $KO=$false
 $sandbox=Join-Path $project ('out\rollback-'+[guid]::NewGuid().ToString('N'))
-$HomeDir=$sandbox
+$HomeDir=Join-Path $sandbox 'Achmage\Wing'
 $SettingsFile=Join-Path $HomeDir 'wing.ini'
 $OriginalFile=Join-Path $HomeDir 'original.json'
 $TypeReceipt=Join-Path $HomeDir 'default-apps-before.json'
@@ -32,6 +32,7 @@ function Set-WingDefaults($entries){
   if(!$script:unregistered){throw 'Types return by themselves once Wing is unregistered. Do that first'}
   $script:returned+=@($entries)
 }
+function Start-Sleep {}
 function Get-UserPath {$script:PathValue}
 function Set-UserPath($value){$script:PathValue=$value}
 function Get-Inventory {$script:processes}
@@ -44,7 +45,7 @@ function Sync-WingMachine([bool]$Maintenance,[bool]$Argus){
 }
 function Unregister-Apps($keep){$script:unregistered++}
 function Register-Apps($cfg){throw 'Unexpected registration'}
-function Start-Session($cfg){
+function Start-Session($c){
   Save-Original
   Set-RunValue 'Smooth' ''
   Set-RunValue 'AchmageWing' ('"'+$Aw+'" start')
@@ -115,13 +116,25 @@ foreach($own in ('"'+$Aw+'" start'),('"'+$Bar+'" --wing start')){
   Assert-Wing ($script:order -contains 'taskbar --restore' -and [array]::IndexOf($script:order,'taskbar --restore') -lt [array]::IndexOf($script:order,'folders')) ('rescue brings the taskbar back first: '+($script:order -join ', '))
   Assert-Wing ($said -match 'Guard still stopping' -and $said -match 'Folder record broken') 'rescue reports everything that failed'
 }
-# What the last start reported ends with it. An update keeps the report.
+# Off and on again comes back to the same state. What the last start reported ends with it.
+$pending=Join-Path $HomeDir 'search-pending'
 $lastReport=Join-Path $HomeDir 'session-report.json'
 $script:Run.AchmageWing=''
+foreach($kind in 'search-pending','search-owner.json'){
+  & {
+    if($kind -eq 'search-owner.json'){function Restore-WingMaintenance {[IO.File]::Delete((Join-Path $HomeDir 'search-owner.json'))}}
+    Save-Original
+    Write-WingText (Join-Path $HomeDir $kind) '1'
+    Write-WingText $lastReport '{"folders":"ready"}'
+    Stop-Session $false $true
+    Assert-Wing ([IO.File]::Exists($pending) -and ![IO.File]::Exists((Join-Path $HomeDir 'search-owner.json'))) "the next start replaces Windows Search again: $kind"
+    Assert-Wing (![IO.File]::Exists($lastReport)) 'the report of a session that was switched off is gone'
+    [IO.File]::Delete($pending)
+  }
+}
 Save-Original
-Write-WingText $lastReport '{"folders":"ready"}'
 Stop-Session $false $true
-Assert-Wing (![IO.File]::Exists($lastReport)) 'the report of a session that was switched off is gone'
+Assert-Wing (![IO.File]::Exists($pending)) 'Windows Search stays when Wing had not replaced it'
 Save-Original
 Write-WingText $lastReport '{"folders":"ready"}'
 Stop-Session $false $false
@@ -205,11 +218,27 @@ Assert-Wing (@(Get-WingOwnChoices|Where-Object {$_.Extension -eq '.hwp' -and $_.
 $script:Choice['.hwp']='IeumOffice.Other'
 Assert-Wing (@(Get-WingOwnChoices|Where-Object Extension -eq '.hwp').Count -eq 0) 'a later pick of the user stays'
 $script:Choice['.txt']='Other.Editor'
-$script:processes=@([pscustomobject]@{Name='wing-capture'})
-$refused=$false
-try{Remove-Integrations}catch{$refused=$_.Exception.Message -like 'Save your work*'}
-Assert-Wing ($refused -and !$script:unregistered) 'active capture prevents destructive changes'
-$script:processes=@()
+& {
+  $script:asked=@()
+  function Get-Process($Id){
+    $window=[pscustomobject]@{MainWindowHandle=[IntPtr]$Id;Id=$Id}
+    $window|Add-Member ScriptMethod CloseMainWindow {$script:asked+=$this.Id;if($script:closes){$gone=$this.Id;$script:processes=@($script:processes|Where-Object Pid -ne $gone)};$true}
+    $window|Add-Member ScriptMethod Dispose {}
+    $window
+  }
+  $script:closes=$true
+  $script:processes=@([pscustomobject]@{Name='wing-capture';Pid=1},[pscustomobject]@{Name='wintools';Pid=2})
+  $refused=$false
+  try{Remove-Integrations}catch{$refused=$_.Exception.Message -like 'Save your work*wing-capture'}
+  Assert-Wing ($refused -and !$script:unregistered) 'active capture prevents destructive changes'
+  Assert-Wing (($script:asked -join ',') -eq '2') 'a recording is never asked to close, an idle app is'
+  $script:closes=$false;$script:asked=@()
+  $script:processes=@([pscustomobject]@{Name='wintools';Pid=2},[pscustomobject]@{Name='photoview';Pid=3})
+  $refused=$false
+  try{Remove-Integrations}catch{$refused=$_.Exception.Message -like 'Save your work*wintools, photoview'}
+  Assert-Wing ($refused -and !$script:unregistered -and ($script:asked -join ',') -eq '2,3') 'one request for each window, and unsaved work wins'
+  $script:processes=@()
+}
 $script:Run.Smooth=$original
 $failed=$false
 try{Apply-Choices @{layout='single';name_index='1';associations='0'}}catch{$failed=$_.Exception.Message -eq 'Simulated startup error';if(!$failed){throw}}
@@ -221,6 +250,12 @@ $ix=Join-Path $HomeDir 'files\index'
 Write-WingText (Join-Path $ix 'C.rfidx') 'index'
 Write-WingText (Join-Path $ix 'C.rfpos') 'journal position'
 Write-WingText (Join-Path $ix 'my-notes.txt') 'test'
+$settings='smooth\config.toml','files\settings.toml','files\tags.json','argus\roaming\dev.argus.taskmanager\settings.json'
+$records='health.json','login-samples.json','explorer-trend.json','explorer-guard.json','ram-guard.json','benchmark.json','maintenance.log','maintenance.old.log',
+  'keys.log','search-pending','power.lock','setup-error.txt','stacked-lab-state.json','history\raw-0001.json','history\hour-012.json','history\summary.json','history\explorer-live.json',
+  'benchmarks\1798700000.json','files\rustyfiles.log','files\foldersizes.bin','files\gpu-device-ms','files\thumbcache\0a\0a0b0c0d0e0f00010203040506070809.rft'
+$unknown='history\diary.json','files\thumbcache\photo.jpg','login.txt'
+foreach($name in $settings+$records+$unknown){Write-WingText (Join-Path $HomeDir $name) 'fixture'}
 Add-WingPath
 $script:Choice['.txt']='AchmageWing.note'
 Save-Choices
@@ -231,8 +266,62 @@ $script:Choice['.ini']='AchmageWing.note'
 Remove-Integrations
 Assert-Wing ($script:returned.Count -eq 1 -and $script:returned[0].Extension -eq '.txt' -and $script:returned[0].Id -ceq 'Old.Editor') 'only a type with a known earlier app is set again'
 Remove-Integrations
+Clear-WingHome $false
+Assert-Wing (!@($records|Where-Object {Test-Path -LiteralPath (Join-Path $HomeDir $_)}).Count) 'logs, measurements and caches removed'
+Assert-Wing (!@($settings+$unknown|Where-Object {!(Test-Path -LiteralPath (Join-Path $HomeDir $_))}).Count) 'app settings and unknown files kept'
+Assert-Wing (!(Test-Path "$HomeDir\benchmarks") -and !(Test-Path "$HomeDir\files\thumbcache\0a") -and !(Test-Path "$HomeDir\setup.log")) 'empty folders and the setup log removed'
 Assert-Wing (!(Test-Path "$ix\C.rfidx") -and !(Test-Path "$ix\C.rfpos")) 'owned name index and journal cursor removed'
 Assert-Wing (Test-Path "$ix\my-notes.txt") 'non-index files preserved'
 Assert-Wing ($script:PathValue -ceq $before -and !(Test-Path $SettingsFile) -and !(Test-Path $TypeReceipt)) 'idempotent uninstall'
 Assert-Wing ([IO.File]::ReadAllText((Join-Path $HomeDir 'my-note.txt')) -ceq 'personal text') 'user documents retained'
+Clear-WingHome $true
+Assert-Wing (!(Test-Path "$HomeDir\smooth") -and !(Test-Path "$HomeDir\files") -and !(Test-Path "$HomeDir\argus") -and (Test-Path "$HomeDir\my-note.txt")) 'full removal takes the app settings, not unknown files'
+foreach($name in 'my-note.txt','login.txt'){[IO.File]::Delete((Join-Path $HomeDir $name))}
+[IO.File]::Delete((Join-Path $HomeDir 'history\diary.json'));Clear-WingEmpty (Join-Path $HomeDir 'history')
+[IO.File]::Delete($IeumExe);Clear-WingEmpty (Join-Path $HomeDir 'Program Files')
+Clear-WingHome $true
+Assert-Wing (!(Test-Path (Split-Path $HomeDir -Parent)) -and (Test-Path $sandbox)) 'nothing of Wing is left behind'
+
+# A setup that needs no answers.
+& {
+  function Apply-Choices($c){$script:applied=$c}
+  function Get-Layout {'single'}
+  function Initialize-WingCloudNames {}
+  $cfg=@{}
+  Install-Wing
+  Assert-Wing ($script:applied.layout -eq 'single' -and $script:applied.defaults -eq 'auto' -and $script:applied.wheel -eq '0' -and @($Labels.Keys|Where-Object {$script:applied[$_] -eq '1'}).Count -eq 22) 'a first setup turns on everything that fits the screens'
+  $cfg=@{layout='single';files='0';wm='1';scope='kept'}
+  Install-Wing
+  Assert-Wing ($script:applied.files -eq '0' -and $script:applied.wm -eq '1' -and !$script:applied.defaults) 'a later setup keeps the choices of the user'
+}
+# Whatever an interrupted setup left in the way of the next one.
+& {
+  $live=Join-Path $sandbox 'Programs\Achmage Wing'
+  Clear-WingWay $live
+  Assert-Wing (!(Test-Path $live)) 'nothing in the way'
+  [void][IO.Directory]::CreateDirectory($live)
+  Clear-WingWay $live
+  Assert-Wing (!(Test-Path $live)) 'an empty folder goes'
+  Write-WingText "$live\someone.txt" 'not from Wing'
+  Clear-WingWay $live
+  Assert-Wing (!(Test-Path $live) -and [IO.File]::ReadAllText("$live.wing-left-1\someone.txt") -ceq 'not from Wing') 'unknown files move aside'
+  Write-WingText "$live\aw.exe" 'program'
+  Write-WingText "$live\bar\smooth.exe" 'taskbar'
+  Write-WingText "$live\inventory.json" (@{'aw.exe'=(Get-WingSha256 "$live\aw.exe");'bar/smooth.exe'=(Get-WingSha256 "$live\bar\smooth.exe")}|ConvertTo-Json)
+  Copy-Item -LiteralPath $live -Destination "$live.wing-backup" -Recurse
+  Write-WingText "$live.wing-backup\my.txt" 'added later'
+  Clear-WingWay $live
+  Assert-Wing ((Test-Path "$live\aw.exe") -and !(Test-Path "$live.wing-backup") -and (Test-Path "$live.wing-left-2\my.txt") -and !(Test-Path "$live.wing-left-2\aw.exe")) 'the live version stays, the old copy goes, its unknown files stay'
+  [IO.File]::Delete("$live\bar\smooth.exe")
+  Clear-WingWay $live
+  Assert-Wing (!(Test-Path $live)) 'half an installation does not stop the next one'
+  $stage="$live.wing-next"
+  Write-WingText "$stage\aw.exe" 'program'
+  Write-WingText "$stage\bar\smooth.exe" 'taskbar'
+  Write-WingText "$stage\Uninstall.exe" 'remover'
+  Write-WingText "$stage\old\part.dll" 'from an interrupted setup'
+  Write-WingText "$stage\inventory.json" (@{'aw.exe'='x';'bar/smooth.exe'='y'}|ConvertTo-Json)
+  Clear-WingStage $stage
+  Assert-Wing (!(Test-Path "$stage\old") -and (Test-Path "$stage\bar\smooth.exe") -and (Test-Path "$stage\Uninstall.exe") -and (Test-Path "$stage\inventory.json")) 'the staging folder holds this version only'
+}
 Write-Output "Passed $script:tests isolated rollback checks"

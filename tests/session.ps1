@@ -19,7 +19,7 @@ function Assert-Session($condition,$message){
   function Own-Process($path){[IO.File]::Exists($marker)}
   function Profile-Text($c){"`"Win+F`" = `"toggle_fullscreen`"`n"}
   function Get-Process {}
-  function Write-Warning($text){$script:said=$text}
+  function Write-WingStep($text){$script:said=$text}
   $report=@{};$watch=[Diagnostics.Stopwatch]::StartNew()
   Invoke-WingPart $report wm {Start-WingDesktop @{}}
   $seconds=$watch.Elapsed.TotalSeconds
@@ -38,6 +38,7 @@ function Stop-Session {throw 'A feature failure must not undo the entire desktop
 function Stop-WingGuard {}
 function Use-Environment($c){}
 function Start-Process($FilePath){if($FilePath -notlike '*WingCheck.exe'){throw 'Unexpected process'};$script:opened++}
+function Write-WingStep([string]$text){$script:said+=@($text)}
 function Start-WingDesktop($c){if($fail -eq 'wm'){throw 'wm failed'}}
 function Start-WingBar($c,$old){if($fail -eq 'bar'){throw 'bar failed'}}
 function Start-WingKeys {if($fail -eq 'keys'){throw 'keys failed'}}
@@ -46,9 +47,15 @@ function Sync-WingShellRoutes($on){if($fail -eq 'shell'){throw 'shell failed'}}
 function Sync-WingVicinae($c){if($fail -eq 'shortcuts'){throw 'shortcuts failed'}}
 function Start-WingGuard($c,$report){if($fail -eq 'monitor'){throw 'monitor failed'}}
 function Enable-WingMaintenance {$script:steps+='admin';if($deny){throw 'user declined'}}
-function Get-WingDefaultReport($c){@{Pending=0}}
+function Get-WingDefaultReport($c){@{Pending=$left}}
 function Test-WingAutoDefaults($c){$auto}
-function Connect-WingDefaults($c){$script:steps+='defaults'}
+function Connect-WingDefaults($c){$script:steps+='defaults';if($broken){throw 'defaults failed'}}
+function Get-Service([string]$Name,$ErrorAction){if($Name -cne 'AchmageWingMaintenance'){throw 'Unexpected service'};if($approved){$true}}
+function Enable-WingSearch {
+  $script:steps+='search'
+  $flag=Join-Path $HomeDir 'search-pending'
+  if($indexing){Write-WingText $flag '1'}else{[IO.File]::Delete($flag)}
+}
 function Register-Apps($c){$script:registered++}
 function Save-Choices {}
 function Assert-RegistrationFree($c){}
@@ -60,7 +67,9 @@ $run=''
 $Action='start'
 try{
   foreach($fail in 'wm','bar','keys','folders','shell','shortcuts','monitor','none'){
+    $script:said=@()
     Start-Session $cfg
+    Assert-Session (($script:said -join ',') -eq $(if($fail -eq 'none'){''}else{"${fail}: $fail failed"})) "no reason on record for $fail"
     foreach($name in 'wm','bar','keys','folders','shell','shortcuts','monitor','login'){
       $want=if($fail -eq $name){'failed'}else{'ready'}
       Assert-Session ($script:SessionResult[$name] -eq $want) "$fail affected $name"
@@ -75,18 +84,64 @@ try{
   $script:registered=0;$script:opened=0
   Repair-WingSession
   Assert-Session ($script:registered -eq 1 -and $script:opened -eq 1) 'repair not completed'
-  $Action='finish'
-  foreach($deny in $false,$true){
-    $script:steps=@();$auto=$true
-    Complete-WingInstall
-    Assert-Session (($script:steps -join ',') -eq 'admin,defaults') 'first approval, then default apps'
-    $r=[IO.File]::ReadAllText((Join-Path $HomeDir 'session-report.json'))|ConvertFrom-Json
-    Assert-Session (($r.machine -eq 'failed') -eq $deny) 'machine result'
-    Assert-Session ($r.keys -eq 'ready') 'UAC failure stopped shortcuts'
+  foreach($own in ('"'+$Aw+'" start'),('"'+$Bar+'" --wing start')){
+    $script:run=$own
+    Start-Session $cfg
+    Assert-Session ($script:SessionResult.login -eq 'ready' -and $script:run -eq (Get-WingLoginCommand)) 'startup entry of an earlier version not taken over'
   }
-  $script:steps=@();$deny=$false;$auto=$false
-  Complete-WingInstall
-  Assert-Session (($script:steps -join ',') -eq 'admin') 'no choice of the user, no change of default apps'
+  # The finish step. Get-Service answers only after the approval of this or an earlier setup.
+  $Action='finish'
+  $silent=$env:WING_SILENT
+  $env:WING_SILENT=$null
+  function Read-Result {[IO.File]::ReadAllText((Join-Path $HomeDir 'session-report.json'))|ConvertFrom-Json}
+  function Invoke-Finish {
+    $script:steps=@();$script:said=@();$script:opened=0;$script:problem=$null
+    try{Complete-WingInstall}catch{$script:problem=$_.Exception.Message}
+    ($script:steps -join ',')+'|'+$script:problem+'|'+$script:opened
+  }
+  $deny=$false;$approved=$true;$auto=$true;$left=0;$broken=$false;$indexing=$false
+  Assert-Session ((Invoke-Finish) -eq 'admin,defaults,search||0') 'one approval first, then the rest, and nothing to report'
+  $r=Read-Result
+  Assert-Session ($r.machine -eq 'ready' -and $r.selection -eq 'ready' -and $r.defaults -eq 'ready' -and $r.search -eq 'ready') 'complete result'
+  $deny=$true;$approved=$false
+  Assert-Session ((Invoke-Finish) -eq 'admin,defaults|user declined|0') 'a refusal reaches setup after everything that needs no approval'
+  $r=Read-Result
+  Assert-Session ($r.machine -eq 'failed' -and $r.keys -eq 'ready' -and $r.selection -eq 'ready') 'a refusal stopped something else'
+  $deny=$false;$approved=$true;$indexing=$true;$left=3
+  Assert-Session ((Invoke-Finish) -eq 'admin,defaults,search||0') 'waiting is not a failure'
+  $r=Read-Result
+  Assert-Session ($r.machine -eq 'ready' -and $r.search -eq 'pending' -and $r.defaults -eq 'pending') 'what is left is on record'
+  $auto=$false;$indexing=$false
+  Assert-Session ((Invoke-Finish) -eq 'admin,search||0') 'no choice of the user, no change of default apps'
+  $auto=$true;$broken=$true
+  Assert-Session ((Invoke-Finish) -eq 'admin,defaults,search||1' -and $script:said -contains 'selection: defaults failed') 'a failure opens the check, with its reason on record'
+  $env:WING_SILENT='1'
+  Assert-Session ((Invoke-Finish) -eq 'admin,defaults,search||0') 'a silent setup opens nothing'
+  $env:WING_SILENT=$null
+  $broken=$false
+  # Nobody could answer the approval during setup, for example over a remote connection. Repair asks again.
+  $Action='repair'
+  function Enable-WingMaintenance {$script:steps+='admin';if($deny){throw 'user declined'};$script:approved=$true}
+  function Get-WingTaskManagerState {@{Ready=($approved -and !$other);Conflict=$other}}
+  function Invoke-Repair {
+    $script:steps=@();$script:said=@();$script:opened=0
+    Repair-WingSession
+    ($script:steps -join ',')+'|'+$script:opened
+  }
+  $deny=$true;$approved=$false;$other=$false;$left=0
+  Assert-Session ((Invoke-Repair) -eq 'admin|1') 'repair does not ask for the approval that is still open'
+  $r=Read-Result
+  Assert-Session ($r.machine -eq 'failed' -and $r.keys -eq 'ready' -and $script:said -contains 'machine: user declined') 'a second refusal'
+  $deny=$false
+  Assert-Session ((Invoke-Repair) -eq 'admin,search|1') 'repair does not complete setup'
+  $r=Read-Result
+  Assert-Session ($r.machine -eq 'ready' -and $r.search -eq 'ready') 'result of the later approval'
+  Assert-Session ((Invoke-Repair) -eq '|1') 'a complete installation asks nothing'
+  $other=$true
+  Assert-Session ((Invoke-Repair) -eq '|1' -and (Read-Result).machine -eq 'pending') 'another program replaces Task Manager'
+  $other=$false;$approved=$false;$Action='start'
+  Assert-Session ((Invoke-Repair) -eq '|0') 'signing in must not ask for an approval'
+  $env:WING_SILENT=$silent
   $Action='heal'
   $script:SessionResult=$null
   Invoke-WingHeal
@@ -98,6 +153,6 @@ try{
   Assert-Session $blocked 'cross-user profile not rejected'
   "PASS $script:cases isolated session, repair, approval and cancellation checks"
 }finally{
-  [IO.File]::Delete((Join-Path $HomeDir 'session-report.json'))
+  foreach($file in 'search-pending','session-report.json'){[IO.File]::Delete((Join-Path $HomeDir $file))}
   if([IO.Directory]::Exists($HomeDir)){[IO.Directory]::Delete($HomeDir)}
 }

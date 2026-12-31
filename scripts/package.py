@@ -191,9 +191,10 @@ def build_checker(payload):
     with tempfile.TemporaryDirectory(prefix="wing-check-") as temp:
         inputs=Path(temp)/"imports.json"
         subprocess.run([sys.executable,"-B",str(ROOT/"scripts/imports.py"),str(payload),str(inputs)],check=True)
-        code=Path(temp)/"WingCheck.cs"
-        code.write_text((source/"WingCheck.cs").read_text(encoding="utf8").replace(
+        code,manifest=Path(temp)/"WingCheck.cs",Path(temp)/"WingCheck.manifest"
+        code.write_text((source/"WingCheck.cs").read_text(encoding="utf8").replace("@VERSION@",VERSION).replace(
             "@INVENTORY@",digest(payload/"inventory.json")),encoding="utf-8-sig")
+        manifest.write_text((source/"WingCheck.manifest").read_text(encoding="utf8").replace("@VERSION@",VERSION),encoding="utf8")
         subprocess.run([str(compiler),"/nologo","/platform:x64","/target:winexe","/optimize+",
             "/warnaserror+","/codepage:65001","/r:System.Windows.Forms.dll","/r:System.Drawing.dll",
             "/r:System.Web.Extensions.dll","/r:System.ServiceProcess.dll","/resource:"+str(inputs)+",WingImports",

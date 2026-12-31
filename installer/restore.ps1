@@ -137,23 +137,60 @@ function Clear-NameIndex {
   }
   if(!(Get-ChildItem -LiteralPath $index -Force)){[IO.Directory]::Delete($index)}
 }
+# Files that Wing made, one pattern for each folder. Settings of its apps and unknown files stay.
+$WingRecords=[ordered]@{
+  ''='^(health|session-(report|active)|login-samples|explorer-(trend|guard|live)|ram-guard|benchmark|care-dropbox-last|memory-(decision|request)|stacked-lab-state)\.json$|^(maintenance(\.old)?|keys)\.log$|^(maintenance\.paused|handoff\.pending|care\.lock|care-dropbox\.enabled|search-pending|defaults-once|power-mode(\.previous)?|power\.lock|setup-error\.txt)$'
+  'history'='^(raw-\d{4}|hour-\d{3}|summary|live|baseline|auto-baseline|after-boot|explorer-live)\.json$'
+  'benchmarks'='^\d+\.json$'
+  'files'='^(rustyfiles\.log|foldersizes\.bin|gpu-device-ms)$'
+  'files\thumbcache'='^[0-9a-f]{32}\.rft$'
+}
+function Clear-WingRecords($records=$WingRecords) {
+  foreach($name in $records.Keys){
+    $folder=if($name){Join-Path $HomeDir $name}else{$HomeDir}
+    if(!(Test-Path -LiteralPath $folder -PathType Container) -or ([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint)){continue}
+    foreach($file in @(Get-ChildItem -LiteralPath $folder -File -Force -Recurse:($name -eq 'files\thumbcache'))){
+      if($file.Name -match $records[$name] -and !($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){[IO.File]::Delete($file.FullName)}
+    }
+    if($name){Clear-WingEmpty $folder}
+  }
+}
+function Clear-WingEmpty([string]$folder) {
+  foreach($sub in @(Get-ChildItem -LiteralPath $folder -Directory -Force -Recurse|Sort-Object {$_.FullName.Length} -Descending|ForEach-Object FullName)+$folder){
+    if([IO.Directory]::Exists($sub) -and ![IO.Directory]::GetFileSystemEntries($sub).Length){[IO.Directory]::Delete($sub)}
+  }
+}
+# The last step of a removal. With $all, the settings of the taskbar, file manager and Argus go too.
+function Clear-WingHome([bool]$all) {
+  if($all){
+    foreach($name in 'smooth','files','argus'){
+      $folder=Join-Path $HomeDir $name
+      if([IO.Directory]::Exists($folder) -and !([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint)){
+        Remove-Item -LiteralPath $folder -Recurse -Force
+      }
+    }
+  }
+  $log=Join-Path $HomeDir 'setup.log'
+  if([IO.File]::Exists($log)){[IO.File]::Delete($log)}
+  foreach($folder in $HomeDir,(Split-Path $HomeDir -Parent)){
+    if([IO.Directory]::Exists($folder) -and ![IO.Directory]::GetFileSystemEntries($folder).Length){[IO.Directory]::Delete($folder)}
+  }
+}
 function Remove-Integrations {
+  Write-WingStep 'Restoring the earlier desktop.|이전 바탕 화면으로 되돌립니다.'
   Assert-AppsClosed
-  if (Test-Path -LiteralPath (Join-Path $HomeDir 'diet')) {
-    & $Aw diet restore --json | Out-Null
-    if ($LASTEXITCODE) {throw 'Diet recovery incomplete. The installed app and recovery records were kept.'}
-  }
-  # Leave Wing and its recovery files in place if restoration was declined.
-  $vendor='keep'
-  if(Test-Path -LiteralPath (Join-Path $HomeDir 'power-mode')){
-    if(Test-Path -LiteralPath (Join-Path $HomeDir 'vendors.enabled')){$vendor='vendors-off'}
-    & "$Root\power.ps1" -Action restore-user | Out-Null
-  }
+  # Ask for the approval before anything changes. Refusing it leaves Wing as it was.
+  $vendor=if(Test-Path -LiteralPath (Join-Path $HomeDir 'vendors.enabled')){'vendors-off'}else{'keep'}
   $edge='keep'
   $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   if((Get-ItemProperty -LiteralPath 'HKLM:\Software\Achmage\WingIntegrations' -ErrorAction SilentlyContinue)."EdgeMode_$sid"){$edge='normal'}
   Sync-WingMachine $false $false $vendor $edge
   if($vendor -eq 'vendors-off'){[IO.File]::Delete((Join-Path $HomeDir 'vendors.enabled'))}
+  if(Test-Path -LiteralPath (Join-Path $HomeDir 'power-mode')){& "$Root\power.ps1" -Action restore-user | Out-Null}
+  if (Test-Path -LiteralPath (Join-Path $HomeDir 'diet')) {
+    & $Aw diet restore --json | Out-Null
+    if ($LASTEXITCODE) {throw 'Diet recovery incomplete. The installed app and recovery records were kept.'}
+  }
   Stop-Session $false $true
   if(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue){
     & $Aw __remove
@@ -175,13 +212,14 @@ function Remove-Integrations {
     [IO.File]::Delete($cloudMarker)
   }
   Remove-WingPath
-  foreach($p in $SettingsFile,$TypeReceipt,$ChoiceReceipt,(Join-Path $HomeDir 'session-report.json'),(Join-Path $HomeDir 'defaults-once'),(Join-Path $HomeDir 'setup.log')){
+  foreach($p in $SettingsFile,$TypeReceipt,$ChoiceReceipt){
     if(Test-Path -LiteralPath $p){[IO.File]::Delete($p)}
   }
   foreach($layout in 'single','side','stacked'){
     $f=Join-Path $HomeDir ('profile-'+$layout+'.toml')
     if(Test-Path -LiteralPath $f){[IO.File]::Delete($f)}
   }
+  Clear-WingRecords
 }
 
 # One receipt per install. Only unclaimed file-system verbs are eligible.

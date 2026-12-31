@@ -352,7 +352,7 @@ function Show-Settings($existing){
   $automatic=New-Object Windows.Forms.CheckBox
   $automatic.Text=Local-Label 'Set Windows file defaults automatically during setup|설치할 때 지원하는 파일의 Windows 기본 앱 자동 변경'
   $automatic.SetBounds(25,473,615,27)
-  $canAuto=($Action -in 'configure','upgrade' -and [bool](Get-WingDefaultMethod))
+  $canAuto=($Action -eq 'configure' -and [bool](Get-WingDefaultMethod))
   $automatic.Visible=$canAuto
   $automatic.Checked=$canAuto
   $form.Controls.Add($automatic)
@@ -391,11 +391,10 @@ function Show-Settings($existing){
   $hint.Text=Local-Label 'Argus replaces Task Manager for this PC. Search and Argus share one approval.|Argus는 이 PC의 작업 관리자를 대체합니다. 검색과 Argus는 한 번에 승인합니다.'
   $form.Controls.Add($hint)
   try{
-    if($form.ShowDialog() -ne 'OK'){if($Action -in 'configure','upgrade'){exit 2};return}
+    if($form.ShowDialog() -ne 'OK'){if($Action -eq 'configure'){exit 2};return}
     $c=@{layout=$layout}
     foreach($key in $Labels.Keys){$c[$key]=[string][int]($checks[$key].Checked -and $checks[$key].Enabled)}
     if($canAuto){$c.defaults=if($automatic.Enabled -and $automatic.Checked){'auto'}else{'ask'}}
   }finally{$form.Dispose()}
-  if($Action -in 'configure','upgrade'){Initialize-WingCloudNames}
   Apply-Choices $c
 }

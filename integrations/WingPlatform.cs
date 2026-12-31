@@ -7,7 +7,7 @@ using System.Text;
 using System.Collections.Generic;
 
 internal static partial class WingCheck {
-    // The list is compiled into this utility from the public 1.5.0 artifact, never loaded from a writable Wing folder.
+    // The list is compiled into this utility from the files of its own package, never loaded from a writable Wing folder.
     [DllImport("kernel32.dll",EntryPoint="LoadLibraryExW",ExactSpelling=true,CharSet=CharSet.Unicode)]
     static extern IntPtr ModuleFromSystem32(string path,IntPtr file,uint flags);
     [DllImport("kernel32.dll",EntryPoint="GetProcAddress",ExactSpelling=true,CharSet=CharSet.Ansi)]

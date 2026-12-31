@@ -189,10 +189,11 @@ fn plan(a: &[String]) -> Result<Launch, String> {
 }
 fn status(cmd: &mut Command) -> Result<(), String> {
     let result = cmd.status().map_err(|e| e.to_string())?;
-    if result.success() {
-        Ok(())
-    } else {
-        Err(format!("Component exited with {result}"))
+    match result.code() {
+        Some(0) => Ok(()),
+        // The user closed the window with the features. Setup must not call that a failure.
+        Some(2) => std::process::exit(2),
+        _ => Err(format!("Component exited with {result}")),
     }
 }
 fn manage(root: &Path, a: &[String]) -> Result<(), String> {
@@ -221,7 +222,7 @@ fn manage(root: &Path, a: &[String]) -> Result<(), String> {
     if a.len() == 2 && a[0] == "apply" {
         cmd.arg("-Selection").arg(&a[1]);
     } else if a.len() == 2 {
-        cmd.arg("-Objects");
+        cmd.arg(if a[0] == "unregister" { "-All" } else { "-Objects" });
     }
     status(&mut cmd)
 }
@@ -270,9 +271,9 @@ fn run(mut a: Vec<String>) -> Result<(), String> {
             | "defaults"
             | "doctor"
             | "status"
+            | "install"
             | "configure"
             | "unregister"
-            | "upgrade"
             | "stage"
             | "recover"
             | "finish"
@@ -281,6 +282,7 @@ fn run(mut a: Vec<String>) -> Result<(), String> {
             | "dashboard"
     ) && a.len() == 1)
         || (op == "doctor" && a.len() == 2 && a[1] == "--objects")
+        || (op == "unregister" && a.len() == 2 && a[1] == "--all")
     {
         return manage(&root, &a);
     }

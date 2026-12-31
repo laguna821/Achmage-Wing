@@ -24,11 +24,12 @@ function Stop-WingGuard {
     catch [Threading.WaitHandleCannotBeOpenedException]{return}
     Start-Sleep -Milliseconds 80
   }
-  throw 'Wing monitor is still stopping. Try again.'
+  throw (Local-Label 'Wing is still stopping. Try again.|Wing이 아직 종료 중입니다. 다시 시도하세요.')
 }
+# A part that fails never takes the others with it. Its reason goes to setup.log.
 function Invoke-WingPart($report,[string]$name,[scriptblock]$operation){
   try{& $operation | Out-Null;$report[$name]='ready'}
-  catch{$report[$name]='failed';Write-Warning ($name+' : '+$_.Exception.Message)}
+  catch{$report[$name]='failed';Write-WingStep ($name+': '+$_.Exception.Message)}
 }
 function Get-WingKeysPid {
   foreach($id in @(Get-WingSessionIds $Aw)){
@@ -45,7 +46,7 @@ function Start-WingKeys {
         Start-Sleep -Milliseconds 90
       }
     }finally{$worker.Dispose()}
-    if(!(Get-WingKeysPid)){throw 'Shortcut handler not ready'}
+    if(!(Get-WingKeysPid)){throw (Local-Label 'The shortcuts of Wing did not start.|Wing 단축키를 켜지 못했습니다.')}
   }
 }
 function Get-WingBarPid($c) {
@@ -111,11 +112,11 @@ function Start-WingGuard($c,$report){
       if($proc.HasExited){break}
       Start-Sleep -Milliseconds 100
     }
-    throw 'Session monitor unavailable'
+    throw (Local-Label 'The automatic repair did not start.|자동 복구를 켜지 못했습니다.')
   }finally{$proc.Dispose()}
 }
 function Start-Session($c){
-  if(!$c.layout -or $c.scope -ne (Get-Scope)){throw 'Missing Wing profile or wrong account'}
+  if(!$c.layout -or $c.scope -ne (Get-Scope)){throw (Local-Label 'There are no Wing settings for this Windows account.|이 Windows 계정의 Wing 설정이 없습니다.')}
   if($Action -ne 'heal'){Stop-WingGuard}
   $layout=Get-Layout
   if($layout -ne $c.layout){$c.layout=$layout;Write-Options $c}
@@ -134,7 +135,7 @@ function Start-Session($c){
   if($c.wm -eq '1'){Invoke-WingPart $report wm {Start-WingDesktop $c}}
   if($c.bar -eq '1'){
     Invoke-WingPart $report bar {
-      if($report.recovery -ne 'ready'){throw 'Cannot safely take over the previous taskbar'}
+      if($report.recovery -ne 'ready'){throw (Local-Label 'The taskbar before Wing is not on record. It was left alone.|이전 작업 표시줄을 기록하지 못해 그대로 두었습니다.')}
       Start-WingBar $c (Read-Original)
     }
   }elseif($report.recovery -eq 'ready'){Invoke-WingPart $report previous {Restore-Previous (Read-Original)}}
@@ -166,8 +167,19 @@ function Invoke-WingHeal {
   $ticket=[IO.File]::ReadAllText($state)|ConvertFrom-Json
   if($ticket.scope -eq (Get-Scope) -and $ticket.session -eq [Diagnostics.Process]::GetCurrentProcess().SessionId){Start-Session $cfg}
 }
+# What an administrator approves once. Another program in the place of Task Manager is left alone.
+function Test-WingApprovalOpen($c) {
+  $task=Get-WingTaskManagerState
+  ($c.argus -eq '1' -and !$task.Ready -and !$task.Conflict) -or
+    ((Test-WingSearch $c) -and !(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue))
+}
+function Connect-WingSearch($report) {
+  if(!(Test-WingSearch $cfg) -or !(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue)){return}
+  Invoke-WingPart $report search {Enable-WingSearch}
+  if([IO.File]::Exists((Join-Path $HomeDir 'search-pending'))){$report.search='pending'}
+}
 function Repair-WingSession {
-  if(!$cfg.layout -or $cfg.scope -ne (Get-Scope)){throw 'Missing or mismatched Wing settings. Run setup to restore your profile.'}
+  if(!$cfg.layout -or $cfg.scope -ne (Get-Scope)){throw (Local-Label 'There are no Wing settings for this Windows account. Run setup again.|이 Windows 계정의 Wing 설정이 없습니다. 설치 파일을 다시 실행하세요.')}
   Start-Session $cfg
   $report=$script:SessionResult
   if($cfg.associations -eq '1'){
@@ -180,11 +192,16 @@ function Repair-WingSession {
   if($Action -eq 'repair'){
     Invoke-WingPart $report path {Add-WingPath}
     if($cfg.associations -eq '1' -and (Get-WingDefaultReport $cfg).Pending){$report.defaults='pending'}
-    if($cfg.argus -eq '1' -and !(Get-WingTaskManagerState).Ready){$report.machine='pending'}
+    # Nobody may have been at the screen to answer the approval during setup.
+    if(Test-WingApprovalOpen $cfg){
+      Invoke-WingPart $report machine {Enable-WingMaintenance}
+      Connect-WingSearch $report
+    }elseif($cfg.argus -eq '1' -and !(Get-WingTaskManagerState).Ready){$report.machine='pending'}
   }
   Save-WingReport $report
-  if($Action -eq 'repair'){Start-Process -FilePath (Join-Path $Root 'WingCheck.exe')}
+  if($Action -eq 'repair'){Show-WingCheck}
 }
+# The part of setup that involves the user.
 function Complete-WingInstall {
   $report=[ordered]@{}
   $previous=Join-Path $HomeDir 'session-report.json'
@@ -192,11 +209,11 @@ function Complete-WingInstall {
     $saved=[IO.File]::ReadAllText($previous)|ConvertFrom-Json
     foreach($entry in $saved.psobject.Properties){$report[$entry.Name]=$entry.Value}
   }
-  Invoke-WingPart $report machine {Enable-WingMaintenance}
-  if($report.machine -eq 'failed' -and $script:MachineIntegrated){
-    $report.machine='ready'
-    $report.search='failed'
-  }
+  # The approval comes first, while the user is still looking at setup. Without it, everything
+  # that needs no administrator is set up all the same.
+  $problem=$null
+  try{Enable-WingMaintenance;$report.machine='ready'}
+  catch{$report.machine='failed';$problem=$_}
   if($cfg.associations -eq '1'){
     if($report.apps -ne 'failed' -and (Test-WingAutoDefaults $cfg)){
       Invoke-WingPart $report selection {Connect-WingDefaults $cfg}
@@ -205,8 +222,12 @@ function Complete-WingInstall {
       $report.defaults=if((Get-WingDefaultReport $cfg).Pending){'pending'}else{'ready'}
     }catch{$report.defaults='failed'}
   }
+  Connect-WingSearch $report
   Save-WingReport $report
-  if($report.Values -contains 'failed' -or $report.Values -contains 'pending'){
-    Start-Process -FilePath (Join-Path $Root 'WingCheck.exe')
-  }
+  # Setup shows this reason and offers another try.
+  if($problem){throw $problem}
+  if($report.Values -contains 'failed'){Show-WingCheck}
+}
+function Show-WingCheck {
+  if(!$env:WING_SILENT){Start-Process -FilePath (Join-Path $Root 'WingCheck.exe')}
 }
