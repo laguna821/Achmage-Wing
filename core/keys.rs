@@ -1,5 +1,5 @@
 //! Session-only shortcuts. Never collect input text.
-//! The hook thread only decides and queues. Windows skips, and finally drops, a keyboard hook that
+//! The hook thread only decides and queues. Windows skips, and may drop, a keyboard hook that
 //! answers late, so starting programs and watching windows happen on other threads.
 use super::*;
 use crate::chords::{Chords, Event, Verdict, OWN_KEY};
@@ -8,10 +8,11 @@ use std::{
     process::Stdio,
     ptr::{null, null_mut},
     sync::{
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc::{sync_channel, SyncSender},
         Mutex, MutexGuard,
     },
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, HANDLE, LPARAM, LRESULT, SYSTEMTIME, WPARAM},
@@ -30,9 +31,9 @@ use windows_sys::Win32::{
             KEYEVENTF_KEYUP,
         },
         WindowsAndMessaging::{
-            AllowSetForegroundWindow, CallNextHookEx, GetMessageW, PostThreadMessageW, SetTimer,
-            SetWindowsHookExW, UnhookWindowsHookEx, ASFW_ANY, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL,
-            WM_QUIT, WM_TIMER,
+            AllowSetForegroundWindow, CallNextHookEx, GetMessageW, KillTimer, PostThreadMessageW,
+            SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, ASFW_ANY, KBDLLHOOKSTRUCT, MSG,
+            WH_KEYBOARD_LL, WM_QUIT, WM_TIMER,
         },
     },
 };
@@ -49,8 +50,12 @@ const STOP: &str = r"Local\AchmageWing.Keys.Stop.v1";
 fn ready_name(pid: u32) -> String {
     format!(r"Local\AchmageWing.Keys.Ready.{pid}")
 }
-/// Windows does not tell the owner when it drops a hook. Replace ours before anyone notices.
-const REFRESH_MS: u32 = 60_000;
+/// Windows may drop a hook that takes longer than 300 ms, and tells nobody. One that was late is
+/// installed again. Only then: the newest hook is the first to get a key, and a remote desktop or a
+/// program that remaps keys has to come before Wing.
+const LATE: Duration = Duration::from_millis(200);
+const RENEW_MS: u32 = 1000;
+static RENEW: AtomicBool = AtomicBool::new(false);
 
 static ENABLED: AtomicU32 = AtomicU32::new(0);
 static STATE: Mutex<Chords> = Mutex::new(Chords::new());
@@ -62,11 +67,23 @@ fn wide(s: &str) -> Vec<u16> {
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
-unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if code == 0 && take(&*(l as *const KBDLLHOOKSTRUCT)) {
-        return 1;
+fn schedule_renewal(pending: &AtomicBool, start_timer: impl FnOnce() -> usize) {
+    // A zero timer ID means there will be no WM_TIMER to clear the flag.
+    if !pending.swap(true, Ordering::Relaxed) && start_timer() == 0 {
+        pending.store(false, Ordering::Relaxed);
     }
-    CallNextHookEx(null_mut(), code, w, l)
+}
+unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let start = Instant::now();
+    let answer = if code == 0 && take(&*(l as *const KBDLLHOOKSTRUCT)) {
+        1
+    } else {
+        CallNextHookEx(null_mut(), code, w, l)
+    };
+    if start.elapsed() >= LATE {
+        schedule_renewal(&RENEW, || SetTimer(null_mut(), 0, RENEW_MS, None));
+    }
+    answer
 }
 /// True when the key belongs to a Wing shortcut and must not reach another program.
 fn take(k: &KBDLLHOOKSTRUCT) -> bool {
@@ -186,12 +203,13 @@ unsafe fn install() -> *mut std::ffi::c_void {
 }
 /// Pump messages until the thread is told to quit. The hook runs inside GetMessageW.
 unsafe fn serve(mut handle: *mut std::ffi::c_void) {
-    SetTimer(null_mut(), 0, REFRESH_MS, None);
     let mut m: MSG = std::mem::zeroed();
     while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
         if m.message == WM_TIMER {
             let next = install();
             if !next.is_null() {
+                KillTimer(null_mut(), m.wParam);
+                RENEW.store(false, Ordering::Relaxed);
                 UnhookWindowsHookEx(handle);
                 handle = next;
             }
@@ -269,7 +287,6 @@ fn retry_allowed(history: &mut Vec<std::time::Instant>, now: std::time::Instant)
 // Monitor just Wing's own published session. Never open a target for modification.
 // An explicit off, upgrade or uninstall withdraws the ticket before stopping anything.
 pub fn guard(home: &std::path::Path, root: &std::path::Path) -> Result<(), String> {
-    use std::time::Instant;
     let state = home.join("session-active.json");
     let stop_name = wide(r"Local\AchmageWing.Guard.Stop.v1");
     let stop = unsafe { CreateEventW(null(), 1, 0, stop_name.as_ptr()) };
@@ -317,25 +334,42 @@ mod tests {
     use std::sync::mpsc::channel;
     const TYPED: usize = 0x7e57;
     static SEEN: Mutex<Vec<(u32, bool)>> = Mutex::new(Vec::new());
-    /// Stands in for the taskbar and Windows: called after our hook, and lets nothing through.
+    /// Stands in for the taskbar, Windows or another tool. Keeps E from the desktop.
     unsafe extern "system" fn next_program(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         if code == 0 {
             let k = &*(l as *const KBDLLHOOKSTRUCT);
             if matches!(k.dwExtraInfo, TYPED | OWN_KEY) {
                 lock(&SEEN).push((k.vkCode, k.flags & 0x80 != 0));
-                return 1;
+                if k.vkCode == 0x45 {
+                    return 1;
+                }
             }
         }
         CallNextHookEx(null_mut(), code, w, l)
     }
-    fn on_thread(start: unsafe fn() -> *mut std::ffi::c_void) -> u32 {
+    static SLOW: AtomicBool = AtomicBool::new(false);
+    unsafe extern "system" fn slow_program(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if SLOW.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(450));
+        }
+        CallNextHookEx(null_mut(), code, w, l)
+    }
+    /// The live tests share the desktop, the queue and the hook.
+    static LIVE: Mutex<()> = Mutex::new(());
+    fn on_thread(start: unsafe fn() -> *mut std::ffi::c_void) -> (u32, std::thread::JoinHandle<()>) {
         let (tx, rx) = channel();
-        std::thread::spawn(move || unsafe {
+        let thread = std::thread::spawn(move || unsafe {
             let h = start();
             tx.send((!h.is_null()).then(|| GetCurrentThreadId())).unwrap();
             serve(h);
         });
-        rx.recv().unwrap().expect("Windows rejected a test hook")
+        (rx.recv().unwrap().expect("Windows rejected a test hook"), thread)
+    }
+    fn stop_hooks(hooks: impl IntoIterator<Item = (u32, std::thread::JoinHandle<()>)>) {
+        for (id, thread) in hooks {
+            assert_ne!(unsafe { PostThreadMessageW(id, WM_QUIT, 0, 0) }, 0);
+            thread.join().unwrap();
+        }
     }
     fn types(keys: &[(u16, bool)]) {
         for (vk, up) in keys {
@@ -352,8 +386,17 @@ mod tests {
                 },
             };
             assert_eq!(unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) }, 1);
-            std::thread::sleep(std::time::Duration::from_millis(25));
+            std::thread::sleep(Duration::from_millis(25));
         }
+    }
+    #[test]
+    fn failed_renewal_timer_allows_another_attempt() {
+        let pending = AtomicBool::new(false);
+        schedule_renewal(&pending, || 0);
+        assert!(!pending.load(Ordering::Relaxed));
+        schedule_renewal(&pending, || 7);
+        assert!(pending.load(Ordering::Relaxed));
+        schedule_renewal(&pending, || panic!("a renewal is already pending"));
     }
     #[test]
     fn bounded_session_retry() {
@@ -369,6 +412,8 @@ mod tests {
     #[test]
     #[ignore = "types Win+E on the live desktop, which the test then holds back"]
     fn live_a_kept_win_chord_never_looks_like_a_tap_on_win() {
+        let _alone = lock(&LIVE);
+        lock(&SEEN).clear();
         let behind = on_thread(|| unsafe {
             SetWindowsHookExW(WH_KEYBOARD_LL, Some(next_program), GetModuleHandleW(null()), 0)
         });
@@ -377,14 +422,47 @@ mod tests {
         *lock(&QUEUE) = Some(tx);
         ENABLED.store(1, Ordering::Relaxed);
         types(&[(0x5b, false), (0x45, false), (0x45, false), (0x45, true), (0x5b, true)]);
-        for id in [ours, behind] {
-            unsafe { PostThreadMessageW(id, WM_QUIT, 0, 0) };
-        }
+        stop_hooks([ours, behind]);
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [0], "one press, one launch");
         let seen = lock(&SEEN).clone();
         assert_eq!(seen.first(), Some(&(0x5b, false)));
         assert_eq!(seen.last(), Some(&(0x5b, true)));
         assert!(!seen.iter().any(|(vk, _)| *vk == 0x45), "E leaked: {seen:x?}");
         assert!(seen.contains(&(0xe8, false)), "looks like a bare Win tap: {seen:x?}");
+    }
+    #[test]
+    #[ignore = "slows the live keyboard down for a moment and types Win+E, which the test holds back"]
+    fn live_only_a_late_answer_moves_the_hook_to_the_front() {
+        let _alone = lock(&LIVE);
+        lock(&SEEN).clear();
+        let older = on_thread(|| unsafe {
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(slow_program), GetModuleHandleW(null()), 0)
+        });
+        let ours = on_thread(install);
+        // Newer, so it gets every key first. It keeps E for itself until ours is installed again.
+        let newer = on_thread(|| unsafe {
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(next_program), GetModuleHandleW(null()), 0)
+        });
+        let (tx, rx) = sync_channel(4);
+        *lock(&QUEUE) = Some(tx);
+        ENABLED.store(1, Ordering::Relaxed);
+        // The unassigned key keeps the Start menu closed when Windows sees no E.
+        let win_e = [
+            (0x5b, false),
+            (0xe8, false),
+            (0xe8, true),
+            (0x45, false),
+            (0x45, true),
+            (0x5b, true),
+        ];
+        types(&win_e);
+        let before = rx.try_iter().count();
+        SLOW.store(true, Ordering::Relaxed);
+        types(&[(0xe8, false), (0xe8, true)]);
+        SLOW.store(false, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(1500));
+        types(&win_e);
+        stop_hooks([older, ours, newer]);
+        assert_eq!((before, rx.try_iter().collect::<Vec<_>>()), (0, vec![0]));
     }
 }
