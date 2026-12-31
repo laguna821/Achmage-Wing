@@ -360,8 +360,11 @@ Clear-WingHome $true
   function Open-App([string]$folder){
     [void][IO.Directory]::CreateDirectory($folder)
     $start=[Diagnostics.ProcessStartInfo]::new("$env:SystemRoot\System32\ping.exe",'-n 60 127.0.0.1')
-    $start.WorkingDirectory=$folder;$start.UseShellExecute=$false;$start.CreateNoWindow=$true
-    [Diagnostics.Process]::Start($start)
+    $start.WorkingDirectory=$folder;$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true
+    $app=[Diagnostics.Process]::Start($start)
+    # A program takes its working folder while it starts, not before. Its first line shows that it has.
+    [void]$app.StandardOutput.ReadLine()
+    $app
   }
   $app=Open-App $live
   try{
