@@ -1,8 +1,8 @@
 # Achmage Wing
 
-**[Windows 10·11 x64 설치 파일 다운로드 · v1.5.0](https://github.com/laguna821/Achmage-Wing/releases/download/v1.5.0/Achmage-Wing-Setup-1.5.0-x64.exe)** · [English](README.en.md) · [검증 기준](docs/acceptance.md) · [라이선스와 출처](THIRD-PARTY-NOTICES.md)
+**[Windows 10·11 x64 설치 파일 다운로드 · v1.5.1](https://github.com/laguna821/Achmage-Wing/releases/download/v1.5.1/Achmage-Wing-Setup-1.5.1-x64.exe)** · [English](README.en.md) · [검증 기준](docs/acceptance.md) · [라이선스와 출처](THIRD-PARTY-NOTICES.md)
 
-작업표시줄, 창 배치, 파일 검색과 기본 앱을 한 곳에서 설정합니다. 설치할 때 원하는 항목만 선택하세요. 이음오피스와 Vicinae는 별도 설치된 경우에 연동됩니다. 이전 버전 위에서 실행하면 설정을 유지한 채 업데이트하고, 같은 버전 위에서 실행하면 빠진 부분을 다시 설치합니다. 설치 파일은 코드 서명이 없으며 [릴리스](https://github.com/laguna821/Achmage-Wing/releases/tag/v1.5.0)의 SHA256SUMS로 다운로드를 확인할 수 있습니다.
+작업표시줄, 창 배치, 파일 검색과 기본 앱을 한 곳에서 설정합니다. 설치할 때 원하는 항목만 선택하세요. 이음오피스와 Vicinae는 별도 설치된 경우에 연동됩니다. 이전 버전 위에서 실행하면 설정을 유지한 채 업데이트하고, 같은 버전 위에서 실행하면 빠진 부분을 다시 설치합니다. 설치 파일은 코드 서명이 없으며 [릴리스](https://github.com/laguna821/Achmage-Wing/releases/tag/v1.5.1)의 SHA256SUMS로 다운로드를 확인할 수 있습니다.
 
 ## Windows 10에 설치하기
 
@@ -23,7 +23,7 @@ Windows 10 x64 1809(빌드 17763)부터 설치할 수 있습니다. Argus를 포
 설치 전 OS와 CPU만 확인하려면 설치 파일이 있는 폴더의 PowerShell에서 아래 명령을 실행합니다. 설정이나 파일 연결은 변경하지 않습니다.
 
 ```powershell
-(Start-Process -FilePath '.\Achmage-Wing-Setup-1.5.0-x64.exe' -ArgumentList '/S','/CHECKCOMPAT' -Wait -PassThru).ExitCode
+(Start-Process -FilePath '.\Achmage-Wing-Setup-1.5.1-x64.exe' -ArgumentList '/S','/CHECKCOMPAT' -Wait -PassThru).ExitCode
 ```
 
 0은 지원되는 OS와 CPU입니다. 설치 완료나 개별 앱 호환성을 판정하는 검사는 아닙니다.
@@ -215,7 +215,7 @@ Wing은 현재 사용자에게 설치합니다. 작업 관리자 연결과 검�
 3. Wing 단축키와 창 관리기를 중지하고 이전 작업표시줄과 시작 설정을 복원합니다. 설치 뒤 사용자가 바꾼 항목은 유지합니다. Wing 등록과 PATH 항목, 색인, 설치 목록에 적힌 파일만 정리합니다. 개인 문서와 녹화물은 보존합니다. 작업표시줄, 파일 관리자와 Argus의 설정은 제거 화면에서 함께 지울 수 있습니다.
 4. 복원에 실패하면 복구에 필요한 파일을 남깁니다. `aw off`는 설치 상태를 유지하며 데스크톱을 복원합니다. `aw rescue`는 기본 Windows 작업표시줄이 보이도록 하는 비상 경로입니다.
 
-다른 PC에서의 재설치와 재로그인, 충돌 복구, 다중 모니터 포커스와 장시간 성능은 [현장 검증 절차](docs/acceptance.md)에 따라 추가로 확인할 항목입니다.
+다른 PC에서의 재설치와 재로그인, 충돌 복구, 다중 모니터 포커스와 장시간 성능은 [현장 검증 절차](docs/acceptance.md)에 따라 추가로 확인할 항목입니다. Windows 10 22H2에서 찾은 문제와 원인, 수정과 시험 결과는 [조사 기록](docs/windows-10-22h2.md)에 있습니다.
 
 ## 소스 빌드
 

@@ -1,8 +1,8 @@
 # Achmage Wing
 
-**[Download for Windows 10 and 11 x64 · v1.5.0](https://github.com/laguna821/Achmage-Wing/releases/download/v1.5.0/Achmage-Wing-Setup-1.5.0-x64.exe)** · [한국어](README.md) · [Field checks](docs/acceptance.md) · [Sources and licenses](THIRD-PARTY-NOTICES.md)
+**[Download for Windows 10 and 11 x64 · v1.5.1](https://github.com/laguna821/Achmage-Wing/releases/download/v1.5.1/Achmage-Wing-Setup-1.5.1-x64.exe)** · [한국어](README.md) · [Field checks](docs/acceptance.md) · [Windows 10 findings (Korean)](docs/windows-10-22h2.md) · [Sources and licenses](THIRD-PARTY-NOTICES.md)
 
-Choose which desktop features and file associations to enable during setup. Wing integrates with IeumOffice and Vicinae when installed separately. Run it over any earlier version to update and keep your settings, or over the same version to repair it. This installer is unsigned. Check the download against SHA256SUMS on the [release page](https://github.com/laguna821/Achmage-Wing/releases/tag/v1.5.0).
+Choose which desktop features and file associations to enable during setup. Wing integrates with IeumOffice and Vicinae when installed separately. Run it over any earlier version to update and keep your settings, or over the same version to repair it. This installer is unsigned. Check the download against SHA256SUMS on the [release page](https://github.com/laguna821/Achmage-Wing/releases/tag/v1.5.1).
 
 ## Windows 10 setup
 
