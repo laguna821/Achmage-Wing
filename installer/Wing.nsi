@@ -32,6 +32,8 @@ Var Result
 Var Moved
 Var Left
 Var Last
+Var MoveTarget
+Var SavedCopies
 Var Box
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TEXT "$Intro$(WelcomeText)"
@@ -233,6 +235,32 @@ FunctionEnd
   nsExec::ExecToLog '"${path}\aw.exe" ${action}'
   Pop $0
 !macroend
+; A partial restore can find a newer file at the same name. Keep it outside both versions.
+Function SaveCollision
+  Push $R4
+  Push $R5
+  Push $R6
+  StrLen $R5 $MoveTarget
+  StrCpy $R6 $R1 "" $R5
+  ${If} $SavedCopies == ""
+  ${OrIf} ${FileExists} "$SavedCopies$R6"
+    StrCpy $R4 1
+    ${DoWhile} ${FileExists} "$INSTDIR.wing-left-$R4"
+      IntOp $R4 $R4 + 1
+    ${Loop}
+    StrCpy $SavedCopies "$INSTDIR.wing-left-$R4"
+  ${EndIf}
+  StrCpy $R6 "$SavedCopies$R6"
+  ${GetParent} "$R6" $R5
+  CreateDirectory "$R5"
+  System::Call 'kernel32::MoveFileW(w R1, w R6) i .r8'
+  ${If} $8 <> 0
+    System::Call 'kernel32::MoveFileW(w R0, w R1) i .r8'
+  ${EndIf}
+  Pop $R6
+  Pop $R5
+  Pop $R4
+FunctionEnd
 ; Moves $R0 to $R1, file by file where a folder does not move. $Left counts the files that stay.
 Function MoveTree
   Exch $R1
@@ -241,8 +269,7 @@ Function MoveTree
   Push $R2
   Push $R3
   ${If} $R0 != $Last
-    ; 1 replaces a file that is there already.
-    System::Call 'kernel32::MoveFileExW(w R0, w R1, i 1) i .r8'
+    System::Call 'kernel32::MoveFileW(w R0, w R1) i .r8'
     ${If} $8 <> 0
     ${ElseIf} ${FileExists} "$R0\*.*"
       CreateDirectory "$R1"
@@ -259,7 +286,13 @@ Function MoveTree
       FindClose $R2
       RMDir "$R0"
     ${ElseIf} ${FileExists} "$R0"
-      IntOp $Left $Left + 1
+      ${If} ${FileExists} "$R1"
+      ${AndIfNot} ${FileExists} "$R1\*.*"
+        Call SaveCollision
+      ${EndIf}
+      ${If} $8 = 0
+        IntOp $Left $Left + 1
+      ${EndIf}
     ${EndIf}
   ${EndIf}
   Pop $R3
@@ -272,6 +305,7 @@ FunctionEnd
 Function MovePieces
   Push $R0
   Push $R1
+  StrCpy $MoveTarget $R1
   StrCpy $Left 0
   StrCpy $Last "$R0\inventory.json"
   ${If} $R0 == $INSTDIR
@@ -280,7 +314,10 @@ Function MovePieces
     Push "$R1\inventory.json"
     StrCpy $Last ""
     Call MoveTree
-    StrCpy $Left 0
+    ; Keep every other file in place until the version marker has really moved.
+    ${If} $Left <> 0
+      Goto piecesDone
+    ${EndIf}
   ${EndIf}
   Push $R0
   Push $R1
@@ -293,6 +330,7 @@ Function MovePieces
     Call MoveTree
     RMDir "$R0"
   ${EndIf}
+  piecesDone:
   Pop $R1
   Pop $R0
 FunctionEnd

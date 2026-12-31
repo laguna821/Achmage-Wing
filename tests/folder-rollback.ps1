@@ -50,6 +50,14 @@ try{
   Undo-WingFolders
   Assert-State (!(Test-Path $drive) -and !(Test-Path "$testKey\Directory")) 'new account left as it was'
   Set-WingFolders $enabled
+  [IO.File]::Delete("$HomeDir\folder-owner.json")
+  Set-Item -LiteralPath $drive -Value 'custom'
+  Set-WingFolders $enabled
+  Assert-State ((Get-Item $drive).GetValue('') -ceq 'custom') 'lost receipt does not override the newer drive verb'
+  Undo-WingFolders
+  Assert-State ((Get-Item $drive).GetValue('') -ceq 'custom') 'removal preserves the newer drive verb'
+  Remove-Item -LiteralPath "$testKey\Drive" -Recurse -Confirm:$false
+  Set-WingFolders $enabled
   $record=[IO.File]::ReadAllText("$HomeDir\folder-owner.json")
   Write-WingText "$HomeDir\folder-owner.json" ($record -replace '"before":null','"before":{}')
   Undo-WingFolders

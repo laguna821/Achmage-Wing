@@ -5,6 +5,7 @@ The stand-in only writes down how it was called and returns the exit code that a
 all paths through setup and removal can run: also the ones that need something to go wrong.
 """
 from contextlib import contextmanager
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -178,6 +179,40 @@ def main():
             check(label + ": other folders", others, sorted(leftovers))
 
         try:
+            label = "same name in a backup and an interrupted installation"
+            box.install(old)
+            backup = box.folder(".wing-backup")
+            box.live.rename(backup)
+            (backup / "notes").mkdir()
+            (backup / "notes/mine.txt").write_text("before")
+            (box.live / "notes").mkdir(parents=True)
+            (box.live / "notes/mine.txt").write_text("after")
+            (backup / "mine.txt").write_text("older")
+            (box.live / "mine.txt").write_text("newer")
+            check(label, box.install(exits="install=1"), (1, calls(new, "stage", "install", "recover") + calls(old, "start")))
+            saved = box.folder(".wing-left-1")
+            check(label + ": root copies", [(d / "mine.txt").read_text() for d in (box.live, saved)], ["older", "newer"])
+            check(label + ": nested copies", [(d / "notes/mine.txt").read_text() for d in (box.live, saved)], ["before", "after"])
+            state(label, old, leftovers=[".wing-left-1"])
+            box.clean()
+
+            label = "a locked inventory stops the move before any other file leaves"
+            box.install(old)
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.FindFirstChangeNotificationW.restype = ctypes.c_void_p
+            with box.app_in_folder(), (box.live / "inventory.json").open("rb"):
+                # FILE_NOTIFY_CHANGE_FILE_NAME catches a move even if rollback puts the file back.
+                handle = ctypes.c_void_p(kernel.FindFirstChangeNotificationW(str(box.live), True, 1))
+                if handle.value in (None, ctypes.c_void_p(-1).value):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                try:
+                    check(label, box.install(), (1, calls(new, "stage") + calls(old, "start")))
+                    check(label + ": no move", kernel.WaitForSingleObject(handle, 0), 258)
+                finally:
+                    kernel.FindCloseChangeNotification(handle)
+            check(label + ": old launcher", (box.live / "aw.exe").is_file(), True)
+            box.clean()
+
             label = "started as administrator"
             check(label, box.install(token="2"), (1603, []))
             state(label, None)

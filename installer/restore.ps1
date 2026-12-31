@@ -297,6 +297,7 @@ function Set-WingFolders($c) {
     $mine=Get-Item -LiteralPath "$path\open\command" -ErrorAction SilentlyContinue
     if($mine -and $mine.GetValue('') -cin @($command,(Get-OldFolderCommand))){
       # Our own entry whose record is lost. What was there before is no longer known.
+      if(($before -and $before -ne 'open') -or $mine.GetValue('DelegateExecute')){continue}
       $owned+=[ordered]@{class=$cls;hadDefault=$false;before=$null;hadShell=$false;hadClass=$false}
       continue
     }
