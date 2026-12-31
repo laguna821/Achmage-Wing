@@ -75,6 +75,8 @@ LangString NoReason ${LANG_KOREAN} "자세한 기록: ${DATA}\setup.log"
 LangString NoReason ${LANG_ENGLISH} "Details: ${DATA}\setup.log"
 LangString Cancelled ${LANG_KOREAN} "설치를 취소했습니다. 바뀐 것은 없습니다."
 LangString Cancelled ${LANG_ENGLISH} "Setup was cancelled. Nothing was changed."
+LangString RestartFailed ${LANG_KOREAN} "이전 버전을 다시 시작하지 못했습니다."
+LangString RestartFailed ${LANG_ENGLISH} "The previous version could not be restarted."
 LangString SetupFailed ${LANG_KOREAN} "설치하지 못해 이전 상태로 되돌렸습니다.$\r$\n$\r$\n$Reason"
 LangString SetupFailed ${LANG_ENGLISH} "Setup could not finish and returned to the earlier state.$\r$\n$\r$\n$Reason"
 LangString SetupPending ${LANG_KOREAN} "설치하지 못했고 되돌리지 못한 항목이 있습니다. 설치 파일을 다시 실행하면 이어서 정리합니다.$\r$\n$\r$\n$Reason"
@@ -303,6 +305,10 @@ Section "Achmage Wing"
     !insertmacro WriteRegistration "$OldVersion"
     restart:
     !insertmacro WingRun "$INSTDIR" "start"
+    ${If} $0 != "0"
+      StrCpy $Reason "$(RestartFailed) $\r$\n$Reason"
+      Goto pending
+    ${EndIf}
   ${EndIf}
   discard:
     StrCpy $INSTDIR "$INSTDIR.wing-next"

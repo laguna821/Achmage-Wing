@@ -266,11 +266,11 @@ $ix=Join-Path $HomeDir 'files\index'
 Write-WingText (Join-Path $ix 'C.rfidx') 'index'
 Write-WingText (Join-Path $ix 'C.rfpos') 'journal position'
 Write-WingText (Join-Path $ix 'my-notes.txt') 'test'
-$settings='smooth\config.toml','files\settings.toml','files\tags.json','argus\roaming\dev.argus.taskmanager\settings.json'
+$settings='smooth\config.toml','smooth\screen.json','files\settings.toml','files\tags.json','argus\roaming\dev.argus.taskmanager\settings.json','argus\roaming\dev.argus.taskmanager\preferences.json'
 $records='health.json','login-samples.json','explorer-trend.json','explorer-guard.json','ram-guard.json','benchmark.json','maintenance.log','maintenance.old.log',
   'keys.log','search-pending','power.lock','setup-error.txt','stacked-lab-state.json','history\raw-0001.json','history\hour-012.json','history\summary.json','history\explorer-live.json',
   'benchmarks\1798700000.json','files\rustyfiles.log','files\foldersizes.bin','files\gpu-device-ms','files\thumbcache\0a\0a0b0c0d0e0f00010203040506070809.rft'
-$unknown='history\diary.json','files\thumbcache\photo.jpg','login.txt'
+$unknown='history\diary.json','files\thumbcache\photo.jpg','login.txt','smooth\mine.txt','argus\roaming\dev.argus.taskmanager\notes.txt'
 foreach($name in $settings+$records+$unknown){Write-WingText (Join-Path $HomeDir $name) 'fixture'}
 Add-WingPath
 $script:Choice['.txt']='AchmageWing.note'
@@ -291,7 +291,10 @@ Assert-Wing (Test-Path "$ix\my-notes.txt") 'non-index files preserved'
 Assert-Wing ($script:PathValue -ceq $before -and !(Test-Path $SettingsFile) -and !(Test-Path $TypeReceipt)) 'idempotent uninstall'
 Assert-Wing ([IO.File]::ReadAllText((Join-Path $HomeDir 'my-note.txt')) -ceq 'personal text') 'user documents retained'
 Clear-WingHome $true
-Assert-Wing (!(Test-Path "$HomeDir\smooth") -and !(Test-Path "$HomeDir\files") -and !(Test-Path "$HomeDir\argus") -and (Test-Path "$HomeDir\my-note.txt")) 'full removal takes the app settings, not unknown files'
+Assert-Wing (!@($settings|Where-Object {Test-Path -LiteralPath (Join-Path $HomeDir $_)}).Count) 'full removal takes the app settings'
+Assert-Wing (!@($unknown|Where-Object {!(Test-Path -LiteralPath (Join-Path $HomeDir $_))}).Count -and [IO.File]::ReadAllText("$ix\my-notes.txt") -ceq 'test') 'full removal keeps personal files inside app folders'
+foreach($name in 'files\thumbcache\photo.jpg','files\index\my-notes.txt','smooth\mine.txt','argus\roaming\dev.argus.taskmanager\notes.txt'){[IO.File]::Delete((Join-Path $HomeDir $name))}
+foreach($name in 'files','smooth','argus'){Clear-WingEmpty (Join-Path $HomeDir $name)}
 foreach($name in 'my-note.txt','login.txt'){[IO.File]::Delete((Join-Path $HomeDir $name))}
 [IO.File]::Delete((Join-Path $HomeDir 'history\diary.json'));Clear-WingEmpty (Join-Path $HomeDir 'history')
 [IO.File]::Delete($IeumExe);Clear-WingEmpty (Join-Path $HomeDir 'Program Files')
@@ -336,8 +339,11 @@ Assert-Wing (!(Test-Path (Split-Path $HomeDir -Parent)) -and (Test-Path $sandbox
   Write-WingText "$stage\bar\smooth.exe" 'taskbar'
   Write-WingText "$stage\Uninstall.exe" 'remover'
   Write-WingText "$stage\old\part.dll" 'from an interrupted setup'
+  Write-WingText "$stage\more\notes.txt" 'personal'
   Write-WingText "$stage\inventory.json" (@{'aw.exe'='x';'bar/smooth.exe'='y'}|ConvertTo-Json)
   Clear-WingStage $stage
+  $savedNotes=@(Get-ChildItem -LiteralPath (Split-Path $live -Parent) -Directory -Filter '*.wing-left-*'|Where-Object {[IO.File]::Exists("$($_.FullName)\more\notes.txt")})
+  Assert-Wing ($savedNotes.Count -eq 1 -and [IO.File]::ReadAllText("$($savedNotes[0].FullName)\more\notes.txt") -ceq 'personal') 'unknown staged files move aside'
   Assert-Wing (!(Test-Path "$stage\old") -and (Test-Path "$stage\bar\smooth.exe") -and (Test-Path "$stage\Uninstall.exe") -and (Test-Path "$stage\inventory.json")) 'the staging folder holds this version only'
 }
 Write-Output "Passed $script:tests isolated rollback checks"

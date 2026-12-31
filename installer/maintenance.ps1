@@ -344,12 +344,29 @@ function Clear-WingWay([string]$live) {
     Write-WingStep "Files that do not belong to Wing were moved to $live.wing-left-$n|Wing에 속하지 않는 파일은 $live.wing-left-$n 폴더로 옮겼습니다."
   }
 }
-# The staging folder belongs to setup alone. Files of an earlier version there would never be removed.
-function Clear-WingStage([string]$stage) {
-  $names=([IO.File]::ReadAllText("$stage\inventory.json")|ConvertFrom-Json).psobject.Properties.Name.Replace('/','\')
-  foreach($file in @(Get-ChildItem -LiteralPath $stage -File -Force -Recurse)){
-    $name=$file.FullName.Substring($stage.Length+1)
-    if($name -notin $names -and $name -notin 'inventory.json','Uninstall.exe','WingCheck.exe'){[IO.File]::Delete($file.FullName)}
+# A previous copy can leave files that the new inventory cannot identify. Keep them outside the payload.
+function Get-WingStageFiles([string]$folder){
+  foreach($item in Get-ChildItem -LiteralPath $folder -Force -ErrorAction Stop){
+    if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected link in staging folder'}
+    if($item.PSIsContainer){Get-WingStageFiles $item.FullName}else{$item}
   }
+}
+function Clear-WingStage([string]$stage) {
+  if(!$stage.EndsWith('.wing-next',[StringComparison]::OrdinalIgnoreCase) -or ([IO.File]::GetAttributes($stage) -band [IO.FileAttributes]::ReparsePoint)){throw 'Invalid staging folder'}
+  $files=@(Get-WingStageFiles $stage)
+  $names=@(([IO.File]::ReadAllText("$stage\inventory.json")|ConvertFrom-Json).psobject.Properties.Name).Replace('/','\')
+  $live=$stage.Substring(0,$stage.Length-'.wing-next'.Length)
+  $n=1
+  while(Test-Path -LiteralPath "$live.wing-left-$n"){$n++}
+  $saved=$false
+  foreach($file in $files){
+    $name=$file.FullName.Substring($stage.Length+1)
+    if($name -in $names -or $name -in 'inventory.json','Uninstall.exe','WingCheck.exe'){continue}
+    $to=Join-Path "$live.wing-left-$n" $name
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
+    [IO.File]::Move($file.FullName,$to)
+    $saved=$true
+  }
+  if($saved){Write-WingStep "Extra setup files were kept in $live.wing-left-$n|설치 목록에 없는 파일은 $live.wing-left-$n 폴더에 보관했습니다."}
   Clear-WingEmpty $stage
 }
