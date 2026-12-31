@@ -14,9 +14,13 @@ mod maintenance {
     use windows_sys::Win32::{
         Foundation::*,
         Security::{Authorization::*, DACL_SECURITY_INFORMATION},
-        System::Services::*,
+        Storage::FileSystem::*,
+        System::{Services::*, SystemInformation::GetSystemWindowsDirectoryW},
     };
     use winreg::{enums::*, RegKey};
+
+    const FOLDER: &str = "Achmage Wing Maintenance";
+    const FILE: &str = "wing-keeper.exe";
 
     fn registry() -> Res<RegKey> {
         RegKey::predef(HKEY_LOCAL_MACHINE)
@@ -30,8 +34,69 @@ mod maintenance {
             .map_err(|e| e.to_string())?;
         Ok(PathBuf::from(p))
     }
+    fn folders(programs: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+        (1..100).map(move |n| match n {
+            1 => programs.join(FOLDER),
+            _ => programs.join(format!("{FOLDER} {n}")),
+        })
+    }
+    /// Make a directory that did not exist, so this elevated installation owns it.
+    /// A removal can leave its directory for Windows to delete at the next restart. That order names
+    /// the path: a new copy in the same place would be deleted too. Take the next name instead.
+    fn fresh_folder(programs: &Path) -> Res<PathBuf> {
+        for folder in folders(programs) {
+            match fs::create_dir(&folder) {
+                Ok(()) => return Ok(folder),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        Err("No free service folder".into())
+    }
+    fn is_target(exe: &Path, programs: &Path) -> bool {
+        folders(programs).any(|folder| folder.join(FILE) == exe)
+    }
+    /// The program that Windows started as the service, in one of its own folders.
     fn target() -> Res<PathBuf> {
-        Ok(pf()?.join(r"Achmage Wing Maintenance\wing-keeper.exe"))
+        let exe = env::current_exe().map_err(|e| e.to_string())?;
+        if is_target(&exe, &pf()?) {
+            Ok(exe)
+        } else {
+            Err("Invalid service".into())
+        }
+    }
+    fn windows_temp() -> PathBuf {
+        let mut name = [0u16; 260];
+        let n = unsafe { GetSystemWindowsDirectoryW(name.as_mut_ptr(), name.len() as u32) };
+        PathBuf::from(String::from_utf16_lossy(&name[..n as usize])).join("Temp")
+    }
+    /// Windows can move a running program but cannot delete it. With the file out of the way the
+    /// folder goes now. Returns what is left for the next restart.
+    fn leave(exe: &Path, parking: &Path) -> Vec<PathBuf> {
+        let parked = parking.join(format!("wing-keeper-{}.tmp", std::process::id()));
+        let moved = unsafe {
+            MoveFileExW(
+                wide(&exe.to_string_lossy()).as_ptr(),
+                wide(&parked.to_string_lossy()).as_ptr(),
+                0,
+            )
+        } != 0;
+        let mut rest = vec![if moved { parked } else { exe.into() }];
+        if let Some(folder) = exe.parent() {
+            if fs::remove_dir(folder).is_err() {
+                rest.push(folder.into());
+            }
+        }
+        rest
+    }
+    fn delete_empty_key(path: &str) {
+        let root = RegKey::predef(HKEY_LOCAL_MACHINE);
+        let empty = root
+            .open_subkey(path)
+            .is_ok_and(|k| k.enum_keys().next().is_none() && k.enum_values().next().is_none());
+        if empty {
+            let _ = root.delete_subkey(path);
+        }
     }
     fn secure_folder(path: &Path) -> Res<()> {
         use std::os::windows::fs::MetadataExt;
@@ -57,8 +122,6 @@ mod maintenance {
         if !valid_sid(sid) {
             return Err("Invalid maintenance owner".into());
         }
-        let dest = target()?;
-        let folder = dest.parent().unwrap();
         let scm = manager(SC_MANAGER_CREATE_SERVICE)?;
         let me = env::current_exe().map_err(|e| e.to_string())?;
         let key = RegKey::predef(HKEY_LOCAL_MACHINE)
@@ -73,8 +136,9 @@ mod maintenance {
         if state(BROKER).is_some() {
             return Err("Service already registered".into());
         }
-        // Require a fresh directory owned by this elevated installation.
-        fs::create_dir(folder).map_err(|e| e.to_string())?;
+        let folder = fresh_folder(&pf()?)?;
+        let folder = folder.as_path();
+        let dest = folder.join(FILE);
         secure_folder(folder)?;
         let result = (|| {
             let mut reader = fs::File::open(&me).map_err(|e| e.to_string())?;
@@ -87,7 +151,7 @@ mod maintenance {
                 CreateServiceW(
                     scm.0,
                     wide(BROKER).as_ptr(),
-                    wide("Achmage Wing Maintenance").as_ptr(),
+                    wide(FOLDER).as_ptr(),
                     SERVICE_ALL_ACCESS,
                     SERVICE_WIN32_OWN_PROCESS,
                     SERVICE_DEMAND_START,
@@ -441,22 +505,21 @@ mod maintenance {
                 }
                 drop(key);
                 let _ = RegKey::predef(HKEY_LOCAL_MACHINE).delete_subkey(POLICY);
-                // The SCM still has this executable mapped. Only the two fixed, protected paths may be retired.
-                use windows_sys::Win32::Storage::FileSystem::*;
-                unsafe {
-                    if MoveFileExW(
-                        wide(&exe.to_string_lossy()).as_ptr(),
-                        null(),
-                        MOVEFILE_DELAY_UNTIL_REBOOT,
-                    ) == 0
+                for path in [
+                    r"SOFTWARE\Achmage\Wing",
+                    r"SOFTWARE\Achmage\WingIntegrations",
+                    r"SOFTWARE\Achmage",
+                ] {
+                    delete_empty_key(path);
+                }
+                // Only this service's own file and folder may be retired.
+                for path in leave(&exe, &windows_temp()) {
+                    let name = wide(&path.to_string_lossy());
+                    if unsafe { MoveFileExW(name.as_ptr(), null(), MOVEFILE_DELAY_UNTIL_REBOOT) }
+                        == 0
                     {
                         return Err(last());
                     }
-                    MoveFileExW(
-                        wide(&dir.to_string_lossy()).as_ptr(),
-                        null(),
-                        MOVEFILE_DELAY_UNTIL_REBOOT,
-                    );
                 }
                 Ok(())
             }
@@ -505,9 +568,10 @@ mod maintenance {
                 return install(sid);
             }
         }
-        if !args.is_empty() || env::current_exe().ok() != Some(target()?) {
+        if !args.is_empty() {
             return Err("Invalid service".into());
         }
+        target()?;
         let mut name = wide(BROKER);
         let entries = [
             SERVICE_TABLE_ENTRYW {
@@ -529,6 +593,70 @@ mod maintenance {
         fn scoped_owner() {
             assert!(valid_sid("S-1-5-21-123-456-789-1001"));
             assert!(!valid_sid("S-1-5-21-1-2-3-4)(A;;GA;;;WD)"));
+        }
+        fn scratch(name: &str) -> PathBuf {
+            let folder = env::temp_dir().join(format!("wing-keeper-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&folder);
+            fs::create_dir(&folder).unwrap();
+            folder
+        }
+        #[test]
+        fn installs_again_before_a_restart() {
+            let programs = scratch("install");
+            let first = fresh_folder(&programs).unwrap();
+            assert_eq!(first, programs.join(FOLDER));
+            // The removal by 1.4.0 and 1.5.0 leaves the file and asks Windows to delete it later.
+            fs::write(first.join(FILE), b"old").unwrap();
+            let second = fresh_folder(&programs).unwrap();
+            assert_eq!(second, programs.join("Achmage Wing Maintenance 2"));
+            assert_eq!(fs::read(first.join(FILE)).unwrap(), b"old");
+            for folder in [&first, &second] {
+                assert!(is_target(&folder.join(FILE), &programs));
+                assert!(!is_target(&folder.join("other.exe"), &programs));
+            }
+            for other in [
+                "Achmage Wing Maintenance 1",
+                "Achmage Wing Maintenance 100",
+                "Other",
+            ] {
+                assert!(!is_target(&programs.join(other).join(FILE), &programs));
+            }
+            assert!(!is_target(&programs.join(FILE), &programs));
+            assert!(fresh_folder(&programs.join("missing")).is_err());
+            fs::remove_dir_all(programs).unwrap();
+        }
+        #[test]
+        fn folder_goes_while_the_program_runs() {
+            let programs = scratch("remove");
+            let folder = fresh_folder(&programs).unwrap();
+            let exe = folder.join(FILE);
+            fs::copy(windows_temp().with_file_name(r"System32\ping.exe"), &exe).unwrap();
+            let mut running = std::process::Command::new(&exe)
+                .args(["-n", "30", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            assert!(
+                fs::remove_file(&exe).is_err(),
+                "a running program cannot be deleted"
+            );
+            let rest = leave(&exe, &programs);
+            let gone = !folder.exists();
+            let alive = running.try_wait().unwrap().is_none();
+            running.kill().unwrap();
+            running.wait().unwrap();
+            assert!(gone && alive);
+            assert_eq!(rest.len(), 1);
+            assert_eq!(rest[0].parent(), Some(programs.as_path()));
+            assert_eq!(fresh_folder(&programs).unwrap(), folder);
+            // A file that cannot be moved stays, and so does its folder.
+            fs::write(&exe, b"kept").unwrap();
+            assert_eq!(
+                leave(&exe, &programs.join("missing")),
+                [exe.clone(), folder.clone()]
+            );
+            assert!(exe.is_file());
+            fs::remove_dir_all(programs).unwrap();
         }
         #[test]
         fn service_identity_and_installers() {
