@@ -5,6 +5,23 @@ $cfg=@{associations='1';note='1';media='1';photo='1'}
 $IeumExe=(Get-Process -Id $PID).Path
 $script:verified=0
 function Assert-Default($ok,$label){if(!$ok){throw "FAILED $label"}; $script:verified++}
+& {
+  function Get-ItemPropertyValue { $script:testBuild }
+  foreach($n in @(17763,19041,19044,19045,22000,22631,26100)){
+    $script:testBuild=$n
+    Assert-Default ((Test-WingDefaultAutomationSupported) -eq ($n -ge 22000)) "build $n Settings selection"
+  }
+}
+& {
+  function Test-WingDefaultAutomationSupported { $false }
+  function Initialize-WingDefaultAutomation {throw 'Windows 10 should never run Windows 11 automation'}
+  function Get-WingPreferredTypes {throw 'Windows 10 automation must exit before selecting types'}
+  Invoke-WingDefaultAutomation $cfg
+  $manual=@(Get-WingDefaultGroups @([pscustomobject]@{Tool='ieum';Pending=@('.md','.docx')}) @('.docx'))
+  Assert-Default ($manual.Count -eq 1 -and $manual[0].Uri -eq 'ms-settings:defaultapps' -and $manual[0].Types.Count -eq 2) 'Windows 10 manual fallback'
+}
+# Exercise the Windows 11 fixtures on either test host.
+function Test-WingDefaultAutomationSupported { $true }
 # All OS-level lookups below are fixtures. Never open Settings or mutate a choice.
 function Start-Process {throw 'No external UI in this test'}
 function Get-WingEffectiveApp([string]$ext){

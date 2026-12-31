@@ -13,6 +13,20 @@ import acceptance
 import package
 
 class Distribution(unittest.TestCase):
+    def test_windows_10_setup_and_upgrade(self):
+        setup = (ROOT / "installer/Wing.nsi").read_text(encoding="utf-8-sig")
+        init = setup.split("Function .onInit", 1)[1].split("FunctionEnd", 1)[0]
+        self.assertIn("${IsNativeAMD64}", init)
+        self.assertIn("$0 < 17763", init)
+        self.assertNotIn("22000", init)
+        self.assertNotIn("WING_FIXTURE_BUILD", setup)
+        self.assertIn('MessageBox MB_OK|MB_ICONSTOP', setup)
+        self.assertNotIn('Abort "', init)
+        self.assertLess(init.index('"/CHECKCOMPAT"'), init.index('ReadRegStr $0 HKCU'))
+        for version in ("1.2.0", "1.3.0", package.VERSION):
+            self.assertIn('$OldVersion != "' + version + '"', init)
+        self.assertIn('VIProductVersion "' + package.VERSION + '.0"', setup)
+
     def test_shell_launch_does_not_create_a_console(self):
         setup = (ROOT/"installer/Wing.nsi").read_text(encoding="utf8")
         manager = (ROOT/"installer/wing.ps1").read_text(encoding="utf8")

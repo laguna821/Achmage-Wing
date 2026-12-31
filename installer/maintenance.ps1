@@ -157,7 +157,7 @@ function Show-WingDashboard {
   Add-Type -AssemblyName System.Drawing
   [Windows.Forms.Application]::EnableVisualStyles()
   $form=New-Object Windows.Forms.Form
-  $form.Text='Achmage Wing 1.3.0  ·  자원 관리'
+  $form.Text='Achmage Wing 1.4.0  ·  자원 관리'
   $form.StartPosition='CenterScreen'; $form.AutoScaleMode='Dpi'
   $form.Font=New-Object Drawing.Font('Malgun Gothic',10)
   $form.ClientSize=New-Object Drawing.Size(790,650)

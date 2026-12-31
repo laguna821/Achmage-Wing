@@ -159,6 +159,7 @@ function Open-WingDefaultPage {
 }
 
 function Invoke-WingDefaultAutomation($options){
+  if(!(Test-WingDefaultAutomationSupported)){return}
   # The plan comes from the installed catalog and the user's enabled options only.
   # Stop on focus loss, ambiguous selection or a mismatched shell result.
   $todo=@(foreach($row in (Get-WingPreferredTypes $options)){

@@ -26,7 +26,7 @@ mod system;
 #[cfg(test)]
 #[path = "../integrations/wing_search.rs"]
 mod wing_search;
-const HELP: &str = "Achmage Wing 1.3.0 • Windows 11 x64
+const HELP: &str = "Achmage Wing 1.4.0 • Windows 10 1809+ / 11 x64
 aw power [status|normal|saver|extreme|restore|panel|vendors-on|vendors-off]\naw memory [report|recover]\naw diet [scan|report|panel|restore] [--json]
 aw diet apply --review SHA256 --selection id,id [--json]
 aw ram detail [SNAPSHOT.rmp] [--json] | leaks [hourly] [--json] | compare [baseline] [--json]

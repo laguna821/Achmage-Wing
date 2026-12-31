@@ -133,8 +133,18 @@ def build():
     def cargo(repo, *args):
         subprocess.run(["cargo", *args], cwd=repo, env=env, check=True)
     cargo(ROOT, "test", "--locked")
-    cargo(ROOT, "build", "--release", "--locked")
+    # Launchers and the taskbar must load on a clean Windows 10 installation
+    # without requiring a machine-wide Visual C++ redistributable install.
+    triple = "x86_64-pc-windows-msvc"
+    def standalone(repo, *args):
+        local = dict(env, RUSTFLAGS="-Ctarget-feature=+crt-static")
+        subprocess.run(["cargo", "build", "--release", "--locked", "--target", triple, *args],
+                       cwd=repo, env=local, check=True)
+    standalone(ROOT)
     for name, args in CRATES.items():
+        if name == "smooth":
+            standalone(paths[name], *args)
+            continue
         if name == "rustyfiles":
             cargo(paths[name], "test", "--locked", "-p", "rf-win", "--lib", "wing_")
         cargo(paths[name], "build", "--release", "--locked", *args)
@@ -146,7 +156,7 @@ def build():
         cargo(paths["Argus"], "build", "--release", "--locked", "-p", "argus-service", "--bins")
         cargo(paths["Argus"], "build", "--release", "--locked", "-p", "argus", "--bin", "argus")
         artifacts["Argus"] = Path(tmp) / "release" / "argus.exe"
-        assemble(target/"release", target/"release", artifacts)
+        assemble(target/triple/"release", target/"release", artifacts)
 
 def copy(src, rel):
     dest = PAYLOAD / rel
@@ -180,7 +190,7 @@ def assemble(launcher, components, artifacts):
     for app in ("Files", "Search", "Notepad", "Calculator", "PhotoView", "Media Player", "Capture", "Argus"):
         copy(launcher/"wing-open.exe", f"launchers/Wing {app}.exe")
     for project, binaries in BINARIES.items():
-        directory = components.parent/"x86_64-pc-windows-msvc"/components.name if project == "LeopardWM" else components
+        directory = components.parent/"x86_64-pc-windows-msvc"/components.name if project in ("LeopardWM", "smooth") else components
         for src, dst in binaries.items():
             copy(directory/(src+".exe"), dst+".exe")
     copy(artifacts["Argus"], "apps/Argus.exe")

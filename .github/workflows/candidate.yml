@@ -49,6 +49,7 @@ jobs:
       - run: pwsh -NoProfile -File tests/task-manager.ps1
       - run: python -B -m unittest discover -s tests
       - run: python scripts/package.py check-installer
+      - run: python -B tests/installer_preflight.py
       - run: python scripts/package.py build
       - run: python scripts/package.py source
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6

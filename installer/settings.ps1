@@ -149,12 +149,24 @@ function Unregister-Apps($keep=@{}) {
   }
   Notify-WingShell
 }
+function Test-WingDefaultAutomationSupported {
+  # Windows 10 has a different chooser and no per-app Settings deep links.
+  try{
+    $build=Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber -ErrorAction Stop
+    return ([int]$build -ge 22000)
+  }catch{return $false}
+}
 # Windows Settings is the decision point for an existing user account.
 # Group only unresolved extensions and use the machine registration where it exists.
 function Get-WingDefaultGroups($rows,$nativeTypes) {
+  $modern=Test-WingDefaultAutomationSupported
   foreach($row in $rows){
     if(!$row.Pending.Count){continue}
     $title=Get-WingAppTitle $row.Tool
+    if(!$modern){
+      [pscustomobject]@{Name=$title;Types=$row.Pending;Uri='ms-settings:defaultapps'}
+      continue
+    }
     if($row.Tool -eq 'ieum'){
       $native=@($row.Pending|Where-Object {$_ -in $nativeTypes})
       $extra=@($row.Pending|Where-Object {$_ -notin $nativeTypes})
@@ -188,12 +200,16 @@ function Set-WingDefaultReview($view,$report) {
   }else{
     (Local-Label '{0} of {1} set    ·    {2} remaining|{1}개 중 {0}개 연결됨    ·    {2}개 남음') -f ($report.Total-$report.Pending),$report.Total,$report.Pending
   }
-  $view.Hint.Text=if($report.Pending){
+  $modern=Test-WingDefaultAutomationSupported
+  $view.Hint.Text=if($report.Pending -and !$modern){
+    Local-Label 'Open Settings, select Choose default apps by file type, then recheck here.|설정 열기를 누르고 파일 형식별 기본 앱 선택에서 아래 확장자를 연결한 뒤 다시 확인하세요.'
+  }elseif($report.Pending){
     Local-Label 'Apply the listed defaults in Windows Settings. Switching away stops automatic selection.|자동 연결을 누르면 아래 형식의 기본 앱을 Windows 설정에서 변경합니다. 다른 창으로 전환하면 중지됩니다.'
   }elseif($report.Total){
     Local-Label 'All enabled file types now open in the selected apps.|사용 중인 파일 형식이 모두 지정한 앱에 연결됐습니다.'
   }else{Local-Label 'Enable folder and file associations in Wing settings.|Wing 설정에서 폴더와 파일 연결을 켜세요.'}
-  $view.AutoButton.Enabled=($report.Pending -gt 0)
+  $view.AutoButton.Enabled=($modern -and $report.Pending -gt 0)
+  $view.AutoButton.Visible=$modern
   $view.CloseButton.Text=if($report.Pending){Local-Label 'Later|나중에'}else{Local-Label 'Close|닫기'}
   for($i=0;$i -lt $view.Rows.Count;$i++){
     $item=$view.Rows[$i]
@@ -254,7 +270,7 @@ function New-WingDefaultReview {
   [pscustomobject]@{Form=$form;Summary=$summary;Hint=$hint;Rows=$items;Recheck=$again;CloseButton=$close;AutoButton=$auto}
 }
 function Show-WingDefaultReview($options,[switch]$FirstRun,[switch]$AutoDefaults) {
-  $run=$AutoDefaults.IsPresent
+  $run=$AutoDefaults.IsPresent -and (Test-WingDefaultAutomationSupported)
   do{
     $issue=$null
     if($run){
@@ -309,11 +325,12 @@ function Show-Settings($existing){
   $automatic=New-Object Windows.Forms.CheckBox
   $automatic.Text=Local-Label 'Set Windows file defaults automatically during setup|설치할 때 Windows 설정에서 지원하는 파일의 기본 앱 자동 변경'
   $automatic.SetBounds(25,473,615,27)
-  $automatic.Visible=($Action -eq 'configure')
-  $automatic.Checked=($Action -eq 'configure')
+  $canAuto=($Action -eq 'configure' -and (Test-WingDefaultAutomationSupported))
+  $automatic.Visible=$canAuto
+  $automatic.Checked=$canAuto
   $form.Controls.Add($automatic)
   $update={
-    $automatic.Enabled=$checks['associations'].Checked
+    $automatic.Enabled=($canAuto -and $checks['associations'].Checked)
     foreach($key in $Needs.Keys){
       $allowed=$checks[$Needs[$key]].Checked
       if($key -in 'vertical','wheel' -and $layout -ne 'stacked'){$allowed=$false}

@@ -1,8 +1,22 @@
 # Achmage Wing
 
-**[Windows 11 x64 설치 파일 다운로드 · v1.3.0](https://github.com/laguna821/Achmage-Wing/releases/download/v1.3.0/Achmage-Wing-Setup-1.3.0-x64.exe)** · [English](README.en.md) · [검증 기준](docs/acceptance.md) · [라이선스와 출처](THIRD-PARTY-NOTICES.md)
+**[Windows 10·11 x64 설치 파일 다운로드 · v1.4.0](https://github.com/laguna821/Achmage-Wing/releases/download/v1.4.0/Achmage-Wing-Setup-1.4.0-x64.exe)** · [English](README.en.md) · [검증 기준](docs/acceptance.md) · [라이선스와 출처](THIRD-PARTY-NOTICES.md)
 
-작업표시줄, 창 배치, 파일 검색과 기본 앱을 한 곳에서 설정합니다. 설치할 때 원하는 항목만 선택하세요. 이음오피스와 Vicinae는 별도 설치된 경우에 연동됩니다. 1.3.0 설치 파일은 1.0.0-dev.1, 1.0.0, 1.1.0, 1.1.1, 1.1.2, 1.1.3, 1.2.0에서 설정을 유지한 채 업데이트할 수 있습니다. 설치 파일은 코드 서명이 없으며 [릴리스](https://github.com/laguna821/Achmage-Wing/releases/tag/v1.3.0)의 SHA256SUMS로 다운로드를 확인할 수 있습니다.
+작업표시줄, 창 배치, 파일 검색과 기본 앱을 한 곳에서 설정합니다. 설치할 때 원하는 항목만 선택하세요. 이음오피스와 Vicinae는 별도 설치된 경우에 연동됩니다. 1.4.0 설치 파일은 1.0.0-dev.1, 1.0.0, 1.1.0, 1.1.1, 1.1.2, 1.1.3, 1.2.0, 1.3.0에서 설정을 유지한 채 업데이트할 수 있습니다. 설치 파일은 코드 서명이 없으며 [릴리스](https://github.com/laguna821/Achmage-Wing/releases/tag/v1.4.0)의 SHA256SUMS로 다운로드를 확인할 수 있습니다.
+
+## Windows 10에 설치하기
+
+Windows 10 버전 1809(빌드 17763) 이상 x64 또는 Windows 11 x64에서 설치 파일을 실행하세요. 버전은 Win+R에서 `winver`를 실행하면 확인할 수 있습니다. 1.3.0에서 Windows 10이 첫 화면 전에 종료되던 문제를 고쳤습니다. 이전 버전은 제거할 필요가 없습니다. 설치 파일은 일반 계정으로 시작하고 선택한 시스템 통합에만 관리자 승인을 요청합니다.
+
+Windows 10은 **설정 → 앱 → 기본 앱 → 파일 형식별 기본 앱 선택**에서 남은 확장자를 지정하고 Wing에서 **다시 확인**을 누르세요. Windows 11의 자동 선택은 Windows 10에서 실행하지 않습니다. 32비트 Windows와 ARM64는 지원하지 않습니다.
+
+설치 전 OS와 CPU만 확인하려면 설치 파일이 있는 폴더의 PowerShell에서 아래 명령을 실행합니다. 설정이나 파일 연결은 변경하지 않습니다.
+
+```powershell
+(Start-Process -FilePath '.\Achmage-Wing-Setup-1.4.0-x64.exe' -ArgumentList '/S','/CHECKCOMPAT' -Wait -PassThru).ExitCode
+```
+
+0은 지원되는 OS와 CPU, 1150은 구버전 Windows, 1633은 지원하지 않는 CPU, 1603은 빌드 조회 실패입니다. 설치 완료나 개별 앱 호환성을 판정하는 검사는 아닙니다.
 
 ## 메모리 절약
 
@@ -63,7 +77,7 @@ Smooth 설정에서 **절약**을 선택하거나 터미널에서 `aw power pane
 
 ### Windows 기본 앱 자동 연결
 
-처음 설치할 때 **설치할 때 Windows 설정에서 지원하는 파일의 기본 앱 자동 변경**이 선택돼 있습니다. 설정을 저장하면 Wing이 Windows 기본 앱 화면에서 현재 사용자에게 필요한 형식만 검색해 앱을 선택합니다. 기존 앱 선택을 그대로 두려면 저장 전에 자동 변경을 해제하세요. 자동 연결을 마친 뒤 로그인할 때마다 설정을 다시 덮어쓰지 않습니다.
+Windows 11에 처음 설치할 때 **설치할 때 Windows 설정에서 지원하는 파일의 기본 앱 자동 변경**이 선택돼 있습니다. 설정을 저장하면 Wing이 Windows 기본 앱 화면에서 현재 사용자에게 필요한 형식만 검색해 앱을 선택합니다. 기존 앱 선택을 그대로 두려면 저장 전에 자동 변경을 해제하세요. 자동 연결을 마친 뒤 로그인할 때마다 설정을 다시 덮어쓰지 않습니다.
 
 - **Smooth → 파일과 앱 → Windows 기본 앱 확인** 또는 `aw defaults`에서 **남은 항목 자동 연결**을 선택하면 이어서 적용합니다. `aw status`로 언제든 상태를 확인할 수 있습니다.
 - 진행 중에는 Windows 설정 화면을 열어 두세요. 다른 창으로 전환하거나 선택 창을 닫으면 중단됩니다. 명확히 식별되지 않는 앱이나 지원하지 않는 Windows 화면에서는 선택을 멈추고 남은 목록을 표시합니다. 직접 바꾸려면 **기본 앱 전체**에서 확장자를 검색합니다.
