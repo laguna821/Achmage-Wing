@@ -9,7 +9,8 @@ function Assert-Default($ok,$label){if(!$ok){throw "FAILED $label"}; $script:ver
   function Get-ItemPropertyValue { $script:testBuild }
   foreach($n in @(17763,19041,19044,19045,22000,22631,26100)){
     $script:testBuild=$n
-    Assert-Default ((Test-WingDefaultAutomationSupported) -eq ($n -ge 22000)) "build $n Settings selection"
+    Assert-Default ((Test-WingDefaultAutomationSupported) -eq ($n -ge 17763)) "build $n automation"
+    Assert-Default ((Test-WingModernDefaultPage) -eq ($n -ge 22000)) "build $n Settings selection"
   }
 }
 & {
@@ -22,6 +23,10 @@ function Assert-Default($ok,$label){if(!$ok){throw "FAILED $label"}; $script:ver
 }
 # Exercise the Windows 11 fixtures on either test host.
 function Test-WingDefaultAutomationSupported { $true }
+function Test-WingModernDefaultPage { $true }
+Assert-Default (Test-Wing10FileRow '.txt, TXT file' '.txt') 'match full file extension'
+Assert-Default (!(Test-Wing10FileRow '.txtx, typo' '.txt')) 'reject similar extension'
+Assert-Default (!(Test-Wing10FileRow '.mdx' '.md')) 'reject markdown prefix'
 # All OS-level lookups below are fixtures. Never open Settings or mutate a choice.
 function Start-Process {throw 'No external UI in this test'}
 function Get-WingEffectiveApp([string]$ext){
@@ -167,5 +172,34 @@ Initialize-WingDefaultAutomation
   $script:actions.Clear();$script:abort=$false
   Invoke-WingDefaultAutomation $cfg
   Assert-Default ($script:bound['.png'] -eq 'ieum' -and $script:bound['.mp4'] -eq 'media') 'resume only outstanding choices'
+  function Test-WingModernDefaultPage {return $false}
+  function Open-Wing10Types {$script:actions.Add('win10')}
+  function Get-Wing10List {
+    $list=[pscustomobject]@{Name='types'}
+    $list|Add-Member ScriptMethod TryGetCurrentPattern {param($pattern,$outValue) return $false}
+    $list
+  }
+  function Get-WingControls($root,$type){
+    if($type -eq 'ListItem'){
+      foreach($t in '.txtx','.md','.txt, Text document','.mp4','.mp4'){
+        [pscustomobject]@{Current=@{Name=$t;IsOffscreen=$false}}
+      }
+    }
+  }
+  function Get-Wing10RowButton($list,$ext){$ext}
+  function Set-Wing10Choice($button,$entry){
+    if($button -ne $entry.Extension){throw 'wrong row'}
+    $script:actions.Add("win10 $button")
+    Confirm-WingSelection $button $entry.Expected
+  }
+  $script:bound.Remove('.mp4');$script:bound.Remove('.txt');$script:actions.Clear()
+  Invoke-WingDefaultAutomation $cfg
+  Assert-Default (($script:actions -join ',') -eq 'init,win10,win10 .txt,win10 .mp4') 'Win10 skips similar names, completed rows and duplicates'
+  $script:actions.Clear()
+  Invoke-WingDefaultAutomation $cfg
+  Assert-Default (!$script:actions.Count) 'Win10 does not reopen Settings when complete'
+  $script:bound.Remove('.png')
+  try{Invoke-WingDefaultAutomation $cfg;throw 'expected pending row'}catch{if($_.Exception.Message -notmatch 'require confirmation'){throw}}
+  Assert-Default (!$script:bound.ContainsKey('.png')) 'Win10 leaves absent types pending'
 }
 Write-Output "Passed $script:verified Windows default review checks"

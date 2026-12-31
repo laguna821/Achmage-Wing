@@ -150,6 +150,10 @@ function Unregister-Apps($keep=@{}) {
   Notify-WingShell
 }
 function Test-WingDefaultAutomationSupported {
+  try{return ([int](Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber -ErrorAction Stop) -ge 17763)}
+  catch{return $false}
+}
+function Test-WingModernDefaultPage {
   # Windows 10 has a different chooser and no per-app Settings deep links.
   try{
     $build=Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber -ErrorAction Stop
@@ -159,7 +163,7 @@ function Test-WingDefaultAutomationSupported {
 # Windows Settings is the decision point for an existing user account.
 # Group only unresolved extensions and use the machine registration where it exists.
 function Get-WingDefaultGroups($rows,$nativeTypes) {
-  $modern=Test-WingDefaultAutomationSupported
+  $modern=(Test-WingDefaultAutomationSupported) -and (Test-WingModernDefaultPage)
   foreach($row in $rows){
     if(!$row.Pending.Count){continue}
     $title=Get-WingAppTitle $row.Tool
@@ -323,9 +327,9 @@ function Show-Settings($existing){
     $form.Controls.Add($box);$checks[$key]=$box;$i++
   }
   $automatic=New-Object Windows.Forms.CheckBox
-  $automatic.Text=Local-Label 'Set Windows file defaults automatically during setup|설치할 때 Windows 설정에서 지원하는 파일의 기본 앱 자동 변경'
+  $automatic.Text=Local-Label 'Apply selected file associations in Windows Settings|선택한 기본 앱을 Windows 설정에서 자동 연결 (창 전환 시 중단)'
   $automatic.SetBounds(25,473,615,27)
-  $canAuto=($Action -eq 'configure' -and (Test-WingDefaultAutomationSupported))
+  $canAuto=($Action -in 'configure','upgrade' -and (Test-WingDefaultAutomationSupported))
   $automatic.Visible=$canAuto
   $automatic.Checked=$canAuto
   $form.Controls.Add($automatic)
@@ -357,17 +361,18 @@ function Show-Settings($existing){
   }
   $cancel=New-Object Windows.Forms.Button;$cancel.Text=Local-Label 'Cancel|취소'
   $cancel.SetBounds(372,503,106,38);$cancel.DialogResult='Cancel';$form.Controls.Add($cancel)
-  $ok=New-Object Windows.Forms.Button;$ok.Text=Local-Label 'Save and start|저장하고 시작'
+  $ok=New-Object Windows.Forms.Button;$ok.Text=Local-Label 'Install and start|적용하고 시작'
   $ok.SetBounds(488,503,149,38);$ok.DialogResult='OK';$form.Controls.Add($ok)
   $form.AcceptButton=$ok;$form.CancelButton=$cancel
   $hint=New-Object Windows.Forms.Label;$hint.SetBounds(25,552,610,28)
   $hint.Text=Local-Label 'Argus replaces Task Manager for this PC. Search and Argus share one approval.|Argus는 이 PC의 작업 관리자를 대체합니다. 검색과 Argus는 한 번에 승인합니다.'
   $form.Controls.Add($hint)
   try{
-    if($form.ShowDialog() -ne 'OK'){if($Action -eq 'configure'){exit 2};return}
-    $autoRequested=($Action -eq 'configure' -and $automatic.Enabled -and $automatic.Checked)
+    if($form.ShowDialog() -ne 'OK'){if($Action -in 'configure','upgrade'){exit 2};return}
+    $autoRequested=($Action -in 'configure','upgrade' -and $automatic.Enabled -and $automatic.Checked)
     $c=@{layout=$layout}
     foreach($key in $Labels.Keys){$c[$key]=[string][int]($checks[$key].Checked -and $checks[$key].Enabled)}
   }finally{$form.Dispose()}
+  if($Action -in 'configure','upgrade'){Initialize-WingCloudNames}
   Apply-Choices $c -AutoDefaults:$autoRequested
 }

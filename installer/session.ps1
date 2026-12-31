@@ -1,0 +1,210 @@
+# User-session coordinator. Never elevate, record keystrokes or stop other sessions.
+function Get-WingLoginCommand { '"'+(Join-Path $Root 'wing-session.exe')+'" start' }
+function Get-WingSessionIds([string]$path) {
+  $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
+  foreach($p in @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($path)) -ErrorAction SilentlyContinue)){
+    try{if($p.SessionId -eq $session -and $p.Path -ieq $path -and !$p.HasExited){$p.Id}}catch{}finally{$p.Dispose()}
+  }
+}
+function Test-WingSignal([string]$name){
+  try{
+    $e=[Threading.EventWaitHandle]::OpenExisting('Local\AchmageWing.'+$name,[Security.AccessControl.EventWaitHandleRights]::Synchronize)
+    try{return $e.WaitOne(0)}finally{$e.Dispose()}
+  }catch{return $false}
+}
+function Stop-WingGuard {
+  $state=Join-Path $HomeDir 'session-active.json'
+  if(!(Test-Path -LiteralPath $state)){return}
+  [IO.File]::Delete($state)
+  try{$ev=[Threading.EventWaitHandle]::OpenExisting('Local\AchmageWing.Guard.Stop.v1')}
+  catch [Threading.WaitHandleCannotBeOpenedException]{return}
+  try{[void]$ev.Set()}finally{$ev.Dispose()}
+  for($i=0;$i -lt 40;$i++){
+    try{$e=[Threading.EventWaitHandle]::OpenExisting('Local\AchmageWing.Guard.Stop.v1');$e.Dispose()}
+    catch [Threading.WaitHandleCannotBeOpenedException]{return}
+    Start-Sleep -Milliseconds 80
+  }
+  throw 'Wing monitor is still stopping. Try again.'
+}
+function Invoke-WingPart($report,[string]$name,[scriptblock]$operation){
+  try{& $operation | Out-Null;$report[$name]='ready'}
+  catch{$report[$name]='failed';Write-Warning ($name+' : '+$_.Exception.Message)}
+}
+function Get-WingKeysPid {
+  foreach($id in @(Get-WingSessionIds $Aw)){
+    if(Test-WingSignal "Keys.Ready.$id"){return $id}
+  }
+}
+function Start-WingKeys {
+  if(!(Get-WingKeysPid)){
+    $worker=Start-Process -FilePath $Aw -ArgumentList '__keys' -WindowStyle Hidden -PassThru
+    try{
+      for($i=0;$i -lt 35;$i++){
+        if((Test-WingSignal "Keys.Ready.$($worker.Id)") -and !$worker.HasExited){return}
+        if($worker.HasExited){break}
+        Start-Sleep -Milliseconds 90
+      }
+    }finally{$worker.Dispose()}
+    if(!(Get-WingKeysPid)){throw 'Shortcut handler not ready'}
+  }
+}
+function Get-WingBarPid($c) {
+  foreach($id in @(Get-WingSessionIds $Bar)){
+    if(($c.menu -ne '1' -and $c.switcher -ne '1') -or (Test-WingSignal "Smooth.Keys.$id")){return $id}
+  }
+}
+function Start-WingBar($c,$old) {
+  if(!(Test-Path -LiteralPath $Bar -PathType Leaf)){throw 'Missing Smooth'}
+  if($old.Running){Stop-Bar $old.Running}
+  if($Action -in 'heal','repair' -and (Own-Process $Bar) -and !(Get-WingBarPid $c)){
+    # Only a confirmed missing hook warrants restarting our own bar.
+    Stop-Bar $Bar
+  }
+  if(!(Own-Process $Bar)){
+    try{Start-Process -FilePath $Bar}catch{Restore-Previous $old;throw}
+  }
+  for($i=0;$i -lt 40;$i++){
+    Start-Sleep -Milliseconds 150
+    if(Get-WingBarPid $c){
+      if($c.login -eq '1' -and $old.Smooth -and (Get-RunValue 'Smooth') -eq $old.Smooth){Set-RunValue 'Smooth' ''}
+      return
+    }
+  }
+  if(!(Own-Process $Bar)){Restore-Previous $old}
+  throw 'Smooth or its keyboard handler did not become ready'
+}
+function Start-WingDesktop($c){
+  if(!(Own-Process $Desktop)){
+    $same=[Diagnostics.Process]::GetCurrentProcess().SessionId
+    if(@(Get-Process leopardwm -ErrorAction SilentlyContinue | Where-Object {$_.SessionId -eq $same}).Count){throw 'Another LeopardWM is running in this session'}
+    Write-WingText $env:WING_PROFILE (Profile-Text $c)
+    & $Lwm run
+    if($LASTEXITCODE -ne 0 -or !(Own-Process $Desktop)){throw 'LeopardWM failed readiness check'}
+  }
+  $active=(& $Lwm query hotkeys | Out-String)
+  if($LASTEXITCODE -ne 0 -or $active -match '(?m)^\s*Issues:'){throw 'Window manager reported a key conflict or failed to respond'}
+  foreach($key in [regex]::Matches((Profile-Text $c),'(?m)^"([^"]+)"\s*=')){
+    if($active.IndexOf($key.Groups[1].Value,[StringComparison]::OrdinalIgnoreCase) -lt 0){throw ('Missing window binding '+$key.Groups[1].Value)}
+  }
+}
+function Start-WingGuard($c,$report){
+  $ids=@()
+  if($report.keys -eq 'ready'){$ids+=@(Get-WingKeysPid)}
+  if($report.bar -eq 'ready'){$ids+=@(Get-WingBarPid $c)}
+  if($report.wm -eq 'ready'){$ids+=@(Get-WingSessionIds $Desktop)}
+  $retry=($report.keys -eq 'failed' -or $report.bar -eq 'failed' -or $report.wm -eq 'failed')
+  $plan=@{pids=@($ids);retry=$retry;session=[Diagnostics.Process]::GetCurrentProcess().SessionId;scope=(Get-Scope)}
+  Write-WingText (Join-Path $HomeDir 'session-active.json') ($plan|ConvertTo-Json -Compress)
+  if(!$ids.Count -and !$retry){return}
+  if($Action -eq 'heal'){return}
+  $proc=Start-Process -FilePath $Aw -ArgumentList '__guard' -WindowStyle Hidden -PassThru
+  try{
+    for($i=0;$i -lt 25;$i++){
+      try{$e=[Threading.EventWaitHandle]::OpenExisting('Local\AchmageWing.Guard.Stop.v1');$e.Dispose();return}
+      catch [Threading.WaitHandleCannotBeOpenedException]{}
+      if($proc.HasExited){break}
+      Start-Sleep -Milliseconds 100
+    }
+    throw 'Session monitor unavailable'
+  }finally{$proc.Dispose()}
+}
+function Start-Session($c){
+  if(!$c.layout -or $c.scope -ne (Get-Scope)){throw 'Missing Wing profile or wrong account'}
+  if($Action -ne 'heal'){Stop-WingGuard}
+  $layout=Get-Layout
+  if($layout -ne $c.layout){$c.layout=$layout;Write-Options $c}
+  Use-Environment $c
+  $report=[ordered]@{}
+  $script:SessionResult=$report
+  Invoke-WingPart $report recovery {Save-Original}
+  if($c.login -eq '1'){
+    Invoke-WingPart $report login {
+      $run=Get-RunValue 'AchmageWing'
+      if($run -and $run -notin @((Get-WingLoginCommand),('"'+$Aw+'" start'),('"'+$Bar+'" --wing start'))){throw 'Conflicting startup command'}
+      if($run -ne (Get-WingLoginCommand)){Set-RunValue 'AchmageWing' (Get-WingLoginCommand)}
+    }
+  }
+  # Neither the Start menu nor a file association is a prerequisite for an input agent.
+  if($c.wm -eq '1'){Invoke-WingPart $report wm {Start-WingDesktop $c}}
+  if($c.bar -eq '1'){
+    Invoke-WingPart $report bar {
+      if($report.recovery -ne 'ready'){throw 'Cannot safely take over the previous taskbar'}
+      Start-WingBar $c (Read-Original)
+    }
+  }elseif($report.recovery -eq 'ready'){Invoke-WingPart $report previous {Restore-Previous (Read-Original)}}
+  if(@('key_files','key_shot','key_record','key_monitor','key_rescue')|Where-Object {$c[$_] -eq '1'}){
+    Invoke-WingPart $report keys {Start-WingKeys}
+  }
+  Invoke-WingPart $report monitor {Start-WingGuard $c $report}
+  if($Action -ne 'heal'){
+    Invoke-WingPart $report folders {Set-WingFolders $c}
+    Invoke-WingPart $report shell {Sync-WingShellRoutes ($c.associations -eq '1' -and $c.files -eq '1')}
+    Invoke-WingPart $report shortcuts {Sync-WingVicinae $c}
+  }else{
+    $last=Join-Path $HomeDir 'session-report.json'
+    if(Test-Path -LiteralPath $last){
+      $prev=[IO.File]::ReadAllText($last)|ConvertFrom-Json
+      foreach($key in 'folders','shell','shortcuts','apps','machine','defaults','search'){
+        if($prev.$key){$report[$key]=$prev.$key}
+      }
+    }
+  }
+  Save-WingReport $report
+}
+function Save-WingReport($report){
+  Write-WingText (Join-Path $HomeDir 'session-report.json') ($report|ConvertTo-Json -Compress)
+}
+function Invoke-WingHeal {
+  $state=Join-Path $HomeDir 'session-active.json'
+  if(!(Test-Path -LiteralPath $state)){return}
+  $ticket=[IO.File]::ReadAllText($state)|ConvertFrom-Json
+  if($ticket.scope -eq (Get-Scope) -and $ticket.session -eq [Diagnostics.Process]::GetCurrentProcess().SessionId){Start-Session $cfg}
+}
+function Repair-WingSession {
+  if(!$cfg.layout -or $cfg.scope -ne (Get-Scope)){throw 'Missing or mismatched Wing settings. Run setup to restore your profile.'}
+  Start-Session $cfg
+  $report=$script:SessionResult
+  if($cfg.associations -eq '1'){
+    Invoke-WingPart $report apps {
+      Assert-RegistrationFree $cfg
+      Save-Choices
+      Register-Apps $cfg
+    }
+  }
+  if($Action -eq 'repair'){
+    Invoke-WingPart $report path {Add-WingPath}
+    if($cfg.associations -eq '1' -and (Get-WingDefaultReport $cfg).Pending){$report.defaults='pending'}
+    if($cfg.argus -eq '1' -and !(Get-WingTaskManagerState).Ready){$report.machine='pending'}
+  }
+  Save-WingReport $report
+  if($Action -eq 'repair'){Start-Process -FilePath (Join-Path $Root 'WingCheck.exe')}
+}
+function Complete-WingInstall {
+  $report=[ordered]@{}
+  $previous=Join-Path $HomeDir 'session-report.json'
+  if(Test-Path -LiteralPath $previous){
+    $saved=[IO.File]::ReadAllText($previous)|ConvertFrom-Json
+    foreach($entry in $saved.psobject.Properties){$report[$entry.Name]=$entry.Value}
+  }
+  # Consume the user's per-install choice once. It cannot replay on login or repair.
+  $file=Join-Path $HomeDir 'defaults-once'
+  $requested=([IO.File]::Exists($file) -and [IO.File]::ReadAllText($file) -eq (Get-Scope))
+  if([IO.File]::Exists($file)){[IO.File]::Delete($file)}
+  Invoke-WingPart $report machine {Enable-WingMaintenance}
+  if($report.machine -eq 'failed' -and $script:MachineIntegrated){
+    $report.machine='ready'
+    $report.search='failed'
+  }
+  if($cfg.associations -eq '1'){
+    if($requested -and $report.apps -eq 'ready'){
+      Invoke-WingPart $report selection {Invoke-WingDefaultAutomation $cfg}
+    }
+    try{
+      $report.defaults=if((Get-WingDefaultReport $cfg).Pending){'pending'}else{'ready'}
+    }catch{$report.defaults='failed'}
+  }
+  Save-WingReport $report
+  if($report.Values -contains 'failed' -or $report.Values -contains 'pending'){
+    Start-Process -FilePath (Join-Path $Root 'WingCheck.exe')
+  }
+}

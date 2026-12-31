@@ -177,6 +177,7 @@ function Invoke-WingDefaultAutomation($options){
     Initialize-WingDefaultAutomation
     $ae=[System.Windows.Automation.AutomationElement]
     $ts=[System.Windows.Automation.TreeScope]
+    if(!(Test-WingModernDefaultPage)){Invoke-Wing10Defaults $todo;return}
     Open-WingDefaultPage
     foreach($entry in $todo){
       $ext=$entry.Extension

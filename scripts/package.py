@@ -183,9 +183,27 @@ def build_setup_helper(payload):
                         "/optimize+", "/warnaserror+", "/reference:System.ServiceProcess.dll", "/reference:Microsoft.CSharp.dll", "/out:" + str(payload / "wing-setup.exe"),
                         str(src)], check=True)
 
+def build_checker(payload):
+    # Embed the exact payload digest, including the per-build broker. The checker is
+    # produced last and is not part of its own (otherwise circular) input.
+    compiler=Path(os.environ["SystemRoot"])/"Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    source=ROOT/"integrations"
+    with tempfile.TemporaryDirectory(prefix="wing-check-") as temp:
+        inputs=Path(temp)/"imports.json"
+        subprocess.run([sys.executable,"-B",str(ROOT/"scripts/imports.py"),str(payload),str(inputs)],check=True)
+        code=Path(temp)/"WingCheck.cs"
+        code.write_text((source/"WingCheck.cs").read_text(encoding="utf8").replace(
+            "@INVENTORY@",digest(payload/"inventory.json")),encoding="utf-8-sig")
+        subprocess.run([str(compiler),"/nologo","/platform:x64","/target:winexe","/optimize+",
+            "/warnaserror+","/codepage:65001","/r:System.Windows.Forms.dll","/r:System.Drawing.dll",
+            "/r:System.Web.Extensions.dll","/r:System.ServiceProcess.dll","/resource:"+str(inputs)+",WingImports",
+            "/win32manifest:"+str(source/"WingCheck.manifest"),"/out:"+str(payload/"WingCheck.exe"),
+            str(code),str(source/"WingPlatform.cs")],check=True)
+
 def assemble(launcher, components, artifacts):
     PAYLOAD.mkdir(parents=True, exist_ok=False)
     copy(launcher/"aw.exe", "aw.exe")
+    copy(launcher/"wing-open.exe", "wing-session.exe")
     copy(launcher/"wing-keeper.exe","wing-keeper.exe")
     for app in ("Files", "Search", "Notepad", "Calculator", "PhotoView", "Media Player", "Capture", "Argus"):
         copy(launcher/"wing-open.exe", f"launchers/Wing {app}.exe")
@@ -210,6 +228,7 @@ def assemble(launcher, components, artifacts):
         p.relative_to(PAYLOAD).as_posix():digest(p)
         for p in sorted(PAYLOAD.rglob("*")) if p.is_file()
     }, indent=2), encoding="utf8")
+    build_checker(PAYLOAD)
     installer = compile_setup(ROOT)
     (OUT/"SHA256SUMS").write_text(f"{digest(installer)}  {installer.name}\n", encoding="ascii")
 

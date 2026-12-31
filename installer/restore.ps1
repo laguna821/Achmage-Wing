@@ -75,6 +75,10 @@ function Assert-RegistrationFree($cfg){
       }
     }
     $key=Get-Item -LiteralPath "HKCU:\Software\Classes\$id\shell\open\command" -ErrorAction SilentlyContinue
+    # Reconstruct an incomplete registration only with evidence of Wing ownership.
+    if($value -eq $cap -and (!$key -or !$key.GetValue(''))){continue}
+    if(!$value -and $key -and $key.GetValue('') -ceq (Get-WingOpenCommand $tool) -and
+       !(Test-Path -LiteralPath "HKCU:\$cap")){continue}
     if($value -eq $cap -and $key -and $key.GetValue('') -in @(('"'+$Aw+'" '+$tool+' "%1"'),('"'+$Bar+'" --wing '+$tool+' "%1"'),(Get-WingOpenCommand $tool))){continue}
     if($value -or (Test-Path -LiteralPath "HKCU:\$cap") -or (Test-Path -LiteralPath "HKCU:\Software\Classes\$id")){
       throw "Registration already exists: $id"
@@ -142,7 +146,7 @@ function Remove-Integrations {
     [IO.File]::Delete($cloudMarker)
   }
   Remove-WingPath
-  foreach($p in $SettingsFile,$TypeReceipt){
+  foreach($p in $SettingsFile,$TypeReceipt,(Join-Path $HomeDir 'session-report.json'),(Join-Path $HomeDir 'defaults-once')){
     if(Test-Path -LiteralPath $p){[IO.File]::Delete($p)}
   }
   foreach($layout in 'single','side','stacked'){
@@ -165,12 +169,41 @@ function Remove-WingDefault([string]$keyPath){
   $handle=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($keyPath.Substring(6),$true)
   if($handle){try{$handle.DeleteValue('',$false)}finally{$handle.Dispose()}}
 }
-function Get-FolderCommand { '"'+$Bar+'" --wing files "%1\."' }
+function Get-OldFolderCommand { '"'+$Bar+'" --wing files "%1\."' }
+function Get-FolderCommand { '"'+(Join-Path $Root 'launchers\Wing Files.exe')+'" "%1\."' }
+function Repair-WingFolders($receipt){
+  $saved=[IO.File]::ReadAllText($receipt)|ConvertFrom-Json
+  $current=Get-FolderCommand
+  if($saved.command -cnotin @($current,(Get-OldFolderCommand))){throw 'Unexpected folder ownership'}
+  $base=Get-FolderBase
+  $changed=$false;$conflict=$false
+  foreach($row in $saved.entries){
+    if($row.class -cnotin 'Directory','Drive'){throw 'Unrecognized folder route'}
+    $shell="$base\$($row.class)\shell"
+    $path="$shell\open\command"
+    $verb=Get-Item -LiteralPath $shell -ErrorAction SilentlyContinue
+    $cmd=Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+    if(($verb -and $verb.GetValue('') -notin @($null,'','open',$row.before)) -or
+       ($cmd -and ($cmd.GetValue('') -notin @($null,'',$saved.command,$current) -or $cmd.GetValue('DelegateExecute')))){
+      $conflict=$true;continue
+    }
+    if(!$cmd -or !$cmd.GetValue('')){
+      $machine=Get-Item -LiteralPath "HKLM:\Software\Classes\$($row.class)\shell\open\command" -ErrorAction SilentlyContinue
+      if($machine -and $machine.GetValue('')){$conflict=$true;continue}
+    }
+    if(!$cmd){[void](New-Item -Path $path -Force)}
+    if(!$cmd -or $cmd.GetValue('') -cne $current){Set-Item -LiteralPath $path -Value $current;$changed=$true}
+    if(!$verb -or $verb.GetValue('') -cne 'open'){Set-Item -LiteralPath $shell -Value 'open';$changed=$true}
+  }
+  if($saved.command -cne $current){$saved.command=$current;Write-WingText $receipt ($saved|ConvertTo-Json -Depth 5 -Compress)}
+  if($changed){Notify-WingShell}
+  if($conflict){Write-Warning 'Kept a folder action changed outside Wing'}
+}
 function Set-WingFolders($c) {
   if($c.associations -ne '1' -or $c.files -ne '1'){Undo-WingFolders;return}
-  if(!(Test-Path -LiteralPath $Bar -PathType Leaf) -or !(Test-Path -LiteralPath "$Root\files\rustyfiles.exe" -PathType Leaf)){throw 'Missing Wing folder handler'}
+  if(!(Test-Path -LiteralPath "$Root\launchers\Wing Files.exe" -PathType Leaf) -or !(Test-Path -LiteralPath "$Root\files\rustyfiles.exe" -PathType Leaf)){throw 'Missing Wing folder handler'}
   $receipt=Join-Path $HomeDir 'folder-owner.json'
-  if(Test-Path -LiteralPath $receipt){return}
+  if(Test-Path -LiteralPath $receipt){Repair-WingFolders $receipt;return}
   $base=Get-FolderBase
   $owned=@()
   foreach($cls in 'Directory','Drive'){
@@ -200,7 +233,7 @@ function Undo-WingFolders {
   $receipt=Join-Path $HomeDir 'folder-owner.json'
   if(!(Test-Path -LiteralPath $receipt)){return}
   $saved=[IO.File]::ReadAllText($receipt)|ConvertFrom-Json
-  if($saved.command -cne (Get-FolderCommand)){throw 'Unrecognized folder owner receipt'}
+  if($saved.command -cnotin @((Get-FolderCommand),(Get-OldFolderCommand))){throw 'Unrecognized folder owner receipt'}
   $base=Get-FolderBase
   foreach($row in $saved.entries){
     if($row.class -cnotin 'Directory','Drive' -or ($row.before -and $row.before -notin 'none','open')){throw 'Invalid folder receipt'}

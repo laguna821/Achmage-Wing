@@ -13,9 +13,26 @@ function Sync-WingShellRoutes([bool]$enable){
   $base=Get-FolderBase
   $all=Get-WingShellRoutes
   if(Test-Path -LiteralPath $file){
-    if($enable){return}
     $before=[IO.File]::ReadAllText($file)|ConvertFrom-Json
     if($before.root -ine $Root){throw 'Unknown shell route owner'}
+    if($enable){
+      $changed=$false
+      foreach($row in $before.routes){
+        $id=$row.id
+        if(!$all.Contains($id)){throw 'Invalid shell route'}
+        $path="$base\$id"
+        $k=Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+        if($k -and ($k.GetValue('') -or $k.GetValue('DelegateExecute'))){continue}
+        $w=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($path.Substring(6))
+        try{
+          if(!$w.GetValue('') -and !$w.GetValue('DelegateExecute')){
+            $w.SetValue('',$all[$id]);$w.SetValue('DelegateExecute','');$changed=$true
+          }
+        }finally{$w.Dispose()}
+      }
+      if($changed){Notify-WingShell}
+      return
+    }
     foreach($row in $before.routes){
       $id=$row.id
       if(!$all.Contains($id)){throw 'Invalid shell route'}
@@ -119,19 +136,21 @@ function Sync-WingMachine([bool]$Maintenance,[bool]$Argus,[ValidateSet('keep','v
 }
 function Enable-WingMaintenance([ValidateSet('keep','vendors-on')][string]$Vendor='keep') {
   if(!$cfg){throw 'No Wing profile'}
-  Repair-WingOpenCommands $cfg
+  $script:MachineIntegrated=$false
+  try{Repair-WingOpenCommands $cfg}catch{Write-Warning $_.Exception.Message}
   $search=$cfg.files -eq '1' -and $cfg.name_index -eq '1' -and $cfg.menu -eq '1' -and $cfg.bar -eq '1'
   $ready=$false
-  if($search -and (Own-Process $Bar)){
-    try{Initialize-WingCloudNames; & $Aw __probe; $ready=$LASTEXITCODE -eq 0}
-    catch{Write-Warning $_.Exception.Message}
-  }
   $modeFile=Join-Path $HomeDir 'power-mode'
   $edge='keep'
   if(!(Test-Path -LiteralPath $modeFile)){$edge='saver'}
   Sync-WingMachine $search ($cfg.argus -eq '1') $Vendor $edge
+  if($search -and (Own-Process $Bar)){
+    try{Initialize-WingCloudNames; & $Aw __probe; $ready=$LASTEXITCODE -eq 0}
+    catch{Write-Warning $_.Exception.Message}
+  }
   if($edge -eq 'saver'){& "$Root\power.ps1" -Action initialize | Out-Null}
   if($Vendor -eq 'vendors-on'){& "$Root\power.ps1" -Action record-vendors | Out-Null}
+  $script:MachineIntegrated=$true
   if(!$search){return}
   if(!$ready){throw 'RustyFiles search not ready. Existing search retained.'}
   & $Aw __reduce
@@ -157,7 +176,7 @@ function Show-WingDashboard {
   Add-Type -AssemblyName System.Drawing
   [Windows.Forms.Application]::EnableVisualStyles()
   $form=New-Object Windows.Forms.Form
-  $form.Text='Achmage Wing 1.4.0  ·  자원 관리'
+  $form.Text='Achmage Wing 1.5.0  ·  자원 관리'
   $form.StartPosition='CenterScreen'; $form.AutoScaleMode='Dpi'
   $form.Font=New-Object Drawing.Font('Malgun Gothic',10)
   $form.ClientSize=New-Object Drawing.Size(790,650)
@@ -257,7 +276,7 @@ function Complete-WingUpgrade {
     if((Get-WingSha256 $path) -ieq $item.Value){$files+=$path}
   }
   foreach($f in $files){[IO.File]::Delete($f)}
-  foreach($leaf in 'Uninstall.exe','inventory.json'){
+  foreach($leaf in 'Uninstall.exe','inventory.json','WingCheck.exe'){
     $p=Join-Path $old $leaf
     if([IO.File]::Exists($p) -and !([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint)){[IO.File]::Delete($p)}
   }

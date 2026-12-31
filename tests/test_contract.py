@@ -23,7 +23,7 @@ class Distribution(unittest.TestCase):
         self.assertIn('MessageBox MB_OK|MB_ICONSTOP', setup)
         self.assertNotIn('Abort "', init)
         self.assertLess(init.index('"/CHECKCOMPAT"'), init.index('ReadRegStr $0 HKCU'))
-        for version in ("1.2.0", "1.3.0", package.VERSION):
+        for version in ("1.2.0", "1.3.0", "1.4.0", package.VERSION):
             self.assertIn('$OldVersion != "' + version + '"', init)
         self.assertIn('VIProductVersion "' + package.VERSION + '.0"', setup)
 
@@ -33,9 +33,15 @@ class Distribution(unittest.TestCase):
         patch = (ROOT/"patches/smooth.patch").read_text(encoding="utf8")
         self.assertIn('+#![windows_subsystem = "windows"]', patch)
         self.assertIn(".creation_flags(0x08000000).spawn()", patch)
-        for action in ("settings", "rescue", "start"):
-            self.assertIn(r'"$INSTDIR\bar\smooth.exe" "--wing ' + action + '"', setup)
-        self.assertIn("""Set-RunValue 'AchmageWing' ('"'+$Bar+'" --wing start')""", manager)
+        for action in ("settings", "rescue", "start", "repair", "defaults"):
+            self.assertIn(r'"$INSTDIR\wing-session.exe" "' + action + '"', setup)
+        session = (ROOT/"installer/session.ps1").read_text(encoding="utf8")
+        self.assertIn("Set-RunValue 'AchmageWing' (Get-WingLoginCommand)", session)
+        self.assertIn("wing-session.exe", session)
+        self.assertNotIn("Stop-Session $false $true", session)
+        self.assertIn('Keys.Ready.', session)
+        self.assertIn('Smooth.Keys.', session)
+        self.assertIn('WingCheck.exe', setup)
         self.assertNotIn('windows_subsystem = "windows"', (ROOT/"core/main.rs").read_text(encoding="utf8"))
 
     def test_fullscreen_profiles(self):

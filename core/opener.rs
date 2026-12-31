@@ -40,11 +40,45 @@ fn route(exe: &Path, args: &[OsString]) -> Option<&'static str> {
     }
 }
 
+fn session_action(args: &[OsString]) -> Option<&str> {
+    match args {
+        [op] => match op.to_str()? {
+            key @ ("start" | "settings" | "rescue" | "repair" | "defaults" | "check") => Some(key),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn main() -> ExitCode {
     let Ok(exe) = std::env::current_exe() else {
         return ExitCode::FAILURE;
     };
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if exe.file_name() == Some(OsStr::new("wing-session.exe")) {
+        let (Some(root), Some(op)) = (exe.parent(), session_action(&args)) else {
+            return ExitCode::FAILURE;
+        };
+        let mut cmd = if op == "check" {
+            Command::new(root.join("WingCheck.exe"))
+        } else {
+            let mut cmd = Command::new(root.join("aw.exe"));
+            cmd.arg(op);
+            cmd
+        };
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        if matches!(cmd.current_dir(root).status(), Ok(code) if code.success()) {
+            return ExitCode::SUCCESS;
+        }
+        if !matches!(op, "check" | "rescue") {
+            let _ = Command::new(root.join("WingCheck.exe")).current_dir(root).spawn();
+        }
+        return ExitCode::FAILURE;
+    }
     let (Some(op), Some(dir)) = (route(&exe, &args), exe.parent()) else {
         return ExitCode::FAILURE;
     };
@@ -70,6 +104,15 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gui_session_only_allows_fixed_actions() {
+        for action in ["start","settings","repair","check","rescue","defaults"] {
+            assert_eq!(session_action(&[action.into()]),Some(action));
+        }
+        assert_eq!(session_action(&["start".into(), "extra".into()]),None);
+        assert_eq!(session_action(&["__keys".into()]),None);
+        assert_eq!(session_action(&["finish".into()]),None);
+    }
     #[test]
     fn restrict_operations_and_preserve_file_arguments() {
         for (name, op) in [

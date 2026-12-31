@@ -50,6 +50,7 @@ extern "system" {
     fn CloseHandle(h: Handle) -> i32;
     fn WaitForSingleObject(h: Handle, timeout: u32) -> u32;
     fn GetLastError() -> u32;
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
 }
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static FLAGS: AtomicU32 = AtomicU32::new(0);
@@ -168,6 +169,15 @@ pub fn run(cfg: &Options) -> Result<(), String> {
             CloseHandle(e);
             return Err("Windows rejected the Wing shortcut handler".into());
         }
+        // Only advertise a working hook after the input thread has a message queue.
+        let mut first = Msg::default();
+        PeekMessageW(&mut first, null_mut(), 0, 0, 0);
+        let ready = CreateEventW(null_mut(), 1, 1, wide(&format!("Local\\AchmageWing.Keys.Ready.{}",std::process::id())).as_ptr());
+        if ready.is_null() {
+            UnhookWindowsHookEx(h);
+            CloseHandle(e);
+            return Err("Cannot publish shortcut readiness".into());
+        }
         let _handoff = super::handoff::listen(cfg);
         super::health::watch();
         let token = e as usize;
@@ -179,17 +189,84 @@ pub fn run(cfg: &Options) -> Result<(), String> {
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
             if m.message == ACTION {
                 if let Some((_, _, args)) = CHORDS.get(m.wparam) {
-                    let _ = Command::new(&exe)
+                    if Command::new(&exe)
                         .args(*args)
                         .creation_flags(0x08000000)
-                        .spawn();
+                        .spawn().is_err() {
+                        eprintln!("Wing shortcut launch failed ({})", m.wparam);
+                    }
                 }
             }
         }
+        CloseHandle(ready);
         UnhookWindowsHookEx(h);
         CloseHandle(e);
     }
     Ok(())
+}
+#[link(name = "user32")]
+extern "system" {
+    fn PeekMessageW(msg: *mut Msg, window: Handle, low: u32, high: u32, remove: u32) -> i32;
+}
+fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
+
+fn retry_allowed(history: &mut Vec<std::time::Instant>, now: std::time::Instant) -> bool {
+    history.retain(|then| now.saturating_duration_since(*then).as_secs() < 600);
+    if history.len() >= 3 {return false}
+    history.push(now);
+    true
+}
+// Monitor just Wing's own published session. Never open a target for modification.
+// An explicit off, upgrade or uninstall withdraws the ticket before stopping anything.
+pub fn guard(home: &std::path::Path, root: &std::path::Path) -> Result<(), String> {
+    use std::time::Instant;
+    let state = home.join("session-active.json");
+    let stop_name = wide(r"Local\AchmageWing.Guard.Stop.v1");
+    let stop = unsafe { CreateEventW(null_mut(), 1, 0, stop_name.as_ptr()) };
+    if stop.is_null() { return Err("Session monitor unavailable".into()) }
+    if unsafe { GetLastError() } == 183 { unsafe { CloseHandle(stop); } return Ok(()) }
+    let mut retries = Vec::new();
+    let mut previous = String::new();
+    let mut watched = Vec::<Handle>::new();
+    let mut incomplete = false;
+    let mut child: Option<std::process::Child> = None;
+    while unsafe { WaitForSingleObject(stop, 8000) } == 258 {
+        if let Some(ref mut c) = child {
+            if let Ok(None) = c.try_wait() { continue }
+            child = None;
+        }
+        let Ok(raw) = fs::read_to_string(&state) else { break };
+        if raw != previous {
+            let Ok(plan) = serde_json::from_str::<serde_json::Value>(&raw) else {break};
+            let Some(pids) = plan["pids"].as_array() else {break};
+            if pids.len()>8 {break}
+            for handle in watched.drain(..) { unsafe { CloseHandle(handle); } }
+            incomplete = plan["retry"].as_bool().unwrap_or(false);
+            for id in pids {
+                if let Some(pid) = id.as_u64().and_then(|p| u32::try_from(p).ok()) {
+                    let h = unsafe { OpenProcess(0x00100000, 0, pid) };
+                    if h.is_null() {incomplete=true} else {watched.push(h)}
+                }
+            }
+            previous=raw;
+        }
+        if (incomplete || watched.iter().any(|h| unsafe { WaitForSingleObject(*h,0) } != 258))
+            && retry_allowed(&mut retries, Instant::now()) {
+            child=Command::new(root.join("aw.exe")).arg("heal").current_dir(root)
+                .creation_flags(0x08000000).spawn().ok();
+        }
+    }
+    for h in watched { unsafe { CloseHandle(h); } }
+    unsafe { CloseHandle(stop); }
+    Ok(())
+}
+#[test]
+fn bounded_session_retry() {
+    let now = std::time::Instant::now();
+    let mut r=Vec::new();
+    for _ in 0..3 { assert!(retry_allowed(&mut r,now)); }
+    assert!(!retry_allowed(&mut r,now));
+    assert!(retry_allowed(&mut r,now + std::time::Duration::from_secs(600)));
 }
 #[test]
 fn exact_chords() {

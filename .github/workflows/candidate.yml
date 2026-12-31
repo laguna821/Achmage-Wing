@@ -40,6 +40,7 @@ jobs:
           if (!$fxc) {throw 'Windows SDK shader compiler unavailable'}
           "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
       - run: pwsh -NoProfile -File tests/rollback.ps1
+      - run: pwsh -NoProfile -File tests/session.ps1
       - run: pwsh -NoProfile -File tests/folder-rollback.ps1
       - run: pwsh -NoProfile -File tests/default-apps.ps1
       - run: pwsh -NoProfile -File tests/vicinae.ps1

@@ -1512,3 +1512,45 @@ index 0000000..b232a40
 +    assert_eq!(x[0].name,"보고서 최종.pdf");
 +    assert!(x[1].folder);
 +}
+diff --git a/crates/platform/src/keys.rs b/crates/platform/src/keys.rs
+index 142f8175ef087596f5a8beef53c701aeb7994325..97aacab179cafb11bf3a02bbf59a3e0fb936bcc2 100644
+--- a/crates/platform/src/keys.rs
++++ b/crates/platform/src/keys.rs
+@@ -404,14 +404,33 @@ pub fn start(post: Post<Key>) {
+     crate::util::thread("keys", move || unsafe {
+         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+         STATE.set((Machine::default(), Some(post)));
+-        let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0);
++        // A message loop with no hook cannot handle Start or Alt+Tab.
++        // Only advertise the hook after a successful install. Never publish typed keys.
++        let mut registered = None;
++        for attempt in 0..3 {
++            if attempt != 0 { std::thread::sleep(std::time::Duration::from_millis(150)); }
++            if let Ok(value) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) {
++                registered = Some(value);
++                break;
++            }
++        }
++        let Some(h) = registered else { return };
++        #[link(name = "kernel32")]
++        unsafe extern "system" {
++            fn CreateEventW(attrs: usize, manual: i32, signalled: i32, name: *const u16) -> usize;
++            fn CloseHandle(handle: usize) -> i32;
++        }
++        let ready = if std::env::var_os("WING_DATA").is_some() {
++            let name: Vec<u16> = format!("Local\\AchmageWing.Smooth.Keys.{}", std::process::id())
++                .encode_utf16().chain([0]).collect();
++            CreateEventW(0, 1, 1, name.as_ptr())
++        } else { 0 };
+         THREAD.store(GetCurrentThreadId(), Relaxed);
+         let _ = tx.send(());
+         let mut m = MSG::default();
+         while GetMessageW(&mut m, None, 0, 0).as_bool() {}
+-        if let Ok(h) = h {
+-            let _ = UnhookWindowsHookEx(h);
+-        }
++        if ready != 0 { CloseHandle(ready); }
++        let _ = UnhookWindowsHookEx(h);
+         THREAD.store(0, Relaxed);
+     });
+     let _ = rx.recv_timeout(std::time::Duration::from_secs(2));

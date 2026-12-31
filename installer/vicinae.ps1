@@ -5,11 +5,11 @@ function Get-WingRoutes {
   @(
     @{key='files';cmd='files';app='Wing Files';name='파일 탐색기 · RustyFiles';alias='explorer';ico='files\rustyfiles.exe';ids=@('win32:aumid:microsoft.windows.explorer');voice=@('탐색기','파일탐색기','윈도우탐색기','fileexplorer','explorer','아틀라스')}
     @{key='name_index';cmd='lookup';app='Wing Search';name='파일 검색 · Wing Search';alias='files';ico='files\rustyfiles.exe';ids=@();voice=@('파일검색','파일 검색')}
-    @{key='note';cmd='note';app='Wing Notepad';name='메모장 · Wing Notepad';alias='notepad';ico='apps\wintools.exe';ids=@('uwp:microsoft.windowsnotepad_8wekyb3d8bbwe!app');voice=@('메모장','notepad')}
+    @{key='note';cmd='note';app='Wing Notepad';name='메모장 · Wing Notepad';alias='notepad';ico='apps\wintools.exe';ids=@('uwp:microsoft.windowsnotepad_8wekyb3d8bbwe!app',('win32:'+$env:SystemRoot.ToLowerInvariant()+'\system32\notepad.exe'),('win32:'+$env:SystemRoot.ToLowerInvariant()+'\notepad.exe'));voice=@('메모장','notepad')}
     @{key='calc';cmd='calc';app='Wing Calculator';name='계산기 · Wing Calculator';alias='calc';ico='apps\wintools.exe';ids=@('uwp:microsoft.windowscalculator_8wekyb3d8bbwe!app');voice=@('계산기','calculator','calc')}
     @{key='photo';cmd='photo';app='Wing PhotoView';name='사진 · Wing PhotoView';alias='photos';ico='apps\photoview.exe';ids=@('uwp:microsoft.windows.photos_8wekyb3d8bbwe!app');voice=@('사진','사진뷰어','photos')}
     @{key='media';cmd='media';app='Wing Media Player';name='미디어 플레이어 · Wing Media Player';alias='wmplayer';ico='apps\wintools.exe';ids=@('uwp:microsoft.zunemusic_8wekyb3d8bbwe!microsoft.zunemusic','uwp:microsoft.zunevideo_8wekyb3d8bbwe!microsoft.zunevideo','win32:aumid:microsoft.windows.mediaplayer32');voice=@('미디어플레이어','mediaplayer','영화및tv','wmplayer')}
-    @{key='shot';cmd='shot';app='Wing Capture';name='캡처 도구 · Wing Capture';alias='snippingtool';ico='capture\wing-capture.exe';ids=@('uwp:microsoft.screensketch_8wekyb3d8bbwe!app');voice=@('캡처','캡처도구','스크린샷','snippingtool')}
+    @{key='shot';cmd='shot';app='Wing Capture';name='캡처 도구 · Wing Capture';alias='snippingtool';ico='capture\wing-capture.exe';ids=@('uwp:microsoft.screensketch_8wekyb3d8bbwe!app',('win32:'+$env:SystemRoot.ToLowerInvariant()+'\system32\snippingtool.exe'));voice=@('캡처','캡처도구','스크린샷','snippingtool')}
     @{key='argus';cmd='monitor';app='Wing Argus';name='작업 관리자 · Argus';alias='taskmgr';ico='apps\Argus.exe';ids=@(('win32:'+$env:SystemRoot.ToLowerInvariant()+'\system32\taskmgr.exe /7'));voice=@('작업관리자','작업관리','taskmanager','taskmgr')}
   )
 }

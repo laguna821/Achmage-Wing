@@ -33,7 +33,7 @@ aw ram detail [SNAPSHOT.rmp] [--json] | leaks [hourly] [--json] | compare [basel
 aw insights             Memory, snapshots and growth history
 aw care [auto-on|auto-off|quiet-on|quiet-off|restart-dropbox]
 aw ram | handles | health | dashboard | optimize [user] | benchmark | restore search | search TEXT | finish | finish-pca
-aw settings | defaults | start | status | doctor [--objects] | off | rescue
+aw settings | defaults | start | status | doctor [--objects] | check | repair | off | rescue
 aw files [PATH] | lookup | find TEXT [--in FOLDER] | note [FILE] | calc | photo [FILE] | media [FILE]
 aw shot [screen] | rec start | rec stop | monitor | left | right | swap
 aw plan COMMAND ...     Show the launch target without starting it";
@@ -251,6 +251,9 @@ fn run(mut a: Vec<String>) -> Result<(), String> {
     if (matches!(
         op,
         "start"
+            | "repair"
+            | "heal"
+            | "check"
             | "off"
             | "rescue"
             | "settings"
@@ -288,6 +291,10 @@ fn run(mut a: Vec<String>) -> Result<(), String> {
     #[cfg(windows)]
     if op == "__keys" {
         return keys::run(&cfg);
+    }
+    #[cfg(windows)]
+    if op == "__guard" {
+        return keys::guard(&home, &root);
     }
     #[cfg(windows)]
     if op == "__stopkeys" {

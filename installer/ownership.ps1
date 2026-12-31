@@ -39,7 +39,7 @@ function Assert-AppsClosed {
     $null=& $Aw search '::wing-retire-idle'
     for($i=0;$i -lt 24 -and (Own-Process "$Root\files\rustyfiles.exe");$i++){Start-Sleep -Milliseconds 125}
   }
-  $open=@(Get-Inventory|Where-Object Name -NotIn 'smooth','leopardwm','leopardwm-watchdog','lwm','leopardwm-cli','pwsh')
+  $open=@(Get-Inventory|Where-Object Name -NotIn 'wing-session','smooth','leopardwm','leopardwm-watchdog','lwm','leopardwm-cli','pwsh')
   if($open.Count){throw ('Save your work and close Wing apps before removal: '+(($open.Name|Select-Object -Unique) -join ', '))}
 }
 function Convert-WingSelection([string]$bits,[string]$layout){
@@ -52,23 +52,36 @@ function Convert-WingSelection([string]$bits,[string]$layout){
   return $c
 }
 function Apply-Choices($c,[switch]$AutoDefaults) {
-  Assert-RegistrationFree $c
+  $install=$Action -in 'configure','upgrade'
+  if(!$install){Assert-RegistrationFree $c}
   Confirm-DefaultSwitch $c
   $previous=Read-Options
   $saved=if(Test-Path -LiteralPath $SettingsFile){[IO.File]::ReadAllText($SettingsFile)}
-  if($c.associations -eq '1'){Save-Choices}
+  if(!$install -and $c.associations -eq '1'){Save-Choices}
   # Keep the original receipt across an in-place settings change. Starting
   # the standalone downloaded Smooth here can trigger a Windows warning.
   $restart=(Test-Path -LiteralPath $OriginalFile) -and $previous.bar -eq '1' -and $c.bar -eq '1'
-  if(Test-Path -LiteralPath $OriginalFile){Stop-Session $false (!$restart)}
+  if($Action -ne 'upgrade' -and (Test-Path -LiteralPath $OriginalFile)){Stop-Session $false (!$restart)}
   $pathBefore=Test-Path -LiteralPath $PathReceipt
   try{
     Write-Options $c
-    Add-WingPath
+    if(!$install){Add-WingPath}
     Start-Session $c
-    Unregister-Apps $c
-    if($c.associations -eq '1'){
-      Register-Apps $c
+    if($Action -in 'configure','upgrade'){
+      Invoke-WingPart $script:SessionResult path {Add-WingPath}
+      Invoke-WingPart $script:SessionResult apps {
+        Assert-RegistrationFree $c
+        if($c.associations -eq '1'){Save-Choices}
+        Unregister-Apps $c
+        if($c.associations -eq '1'){Register-Apps $c}
+      }
+      Save-WingReport $script:SessionResult
+      $pending=Join-Path $HomeDir 'defaults-once'
+      if($AutoDefaults -and $c.associations -eq '1'){Write-WingText $pending (Get-Scope)}
+      else{[IO.File]::Delete($pending)}
+    }else{
+      Unregister-Apps $c
+      if($c.associations -eq '1'){Register-Apps $c}
     }
   }catch{
     $cause=$_
@@ -83,6 +96,7 @@ function Apply-Choices($c,[switch]$AutoDefaults) {
     if(!$saved -and (Test-Path -LiteralPath $TypeReceipt)){[IO.File]::Delete($TypeReceipt)}
     throw $cause
   }
+  if($Action -in 'configure','upgrade'){return}
   # A declined or unavailable Settings page must not undo a successful install.
   if($c.associations -eq '1' -and ($Action -eq 'configure' -or $previous.associations -ne '1' -or
       @('note','photo','media').Where({$c[$_] -eq '1' -and $previous[$_] -ne '1'}).Count)){

@@ -3,11 +3,11 @@ Unicode True
 !include x64.nsh
 !include LogicLib.nsh
 !ifndef VERSION
-!define VERSION "1.4.0"
+!define VERSION "1.5.0"
 !endif
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AchmageWing"
 Name "Achmage Wing"
-VIProductVersion "1.4.0.0"
+VIProductVersion "1.5.0.0"
 VIAddVersionKey /LANG=1033 "ProductName" "Achmage Wing"
 VIAddVersionKey /LANG=1033 "FileDescription" "Achmage Wing Setup for Windows x64"
 VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
@@ -94,6 +94,7 @@ Function .onInit
     ${AndIf} $OldVersion != "1.2.0"
     ${AndIf} $OldVersion != "1.3.0"
     ${AndIf} $OldVersion != "1.4.0"
+    ${AndIf} $OldVersion != "1.5.0"
       !insertmacro StopBeforeInstall "Unsupported Wing version $OldVersion. Install a matching or newer release." 1638
     ${EndIf}
     StrCpy $WasUpgrade "1"
@@ -121,6 +122,9 @@ FunctionEnd
   Delete "$SMPROGRAMS\Achmage Wing\Wing Settings.lnk"
   Delete "$SMPROGRAMS\Achmage Wing\Restore Windows.lnk"
   Delete "$SMPROGRAMS\Achmage Wing\Start Wing.lnk"
+  Delete "$SMPROGRAMS\Achmage Wing\Wing Check.lnk"
+  Delete "$SMPROGRAMS\Achmage Wing\Repair Wing.lnk"
+  Delete "$SMPROGRAMS\Achmage Wing\Wing Default Apps.lnk"
   RMDir "$SMPROGRAMS\Achmage Wing"
   DeleteRegKey HKCU "${UNKEY}"
 !macroend
@@ -190,9 +194,12 @@ Section "Achmage Wing"
   WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
   CreateDirectory "$SMPROGRAMS\Achmage Wing"
-  CreateShortcut "$SMPROGRAMS\Achmage Wing\Wing Settings.lnk" "$INSTDIR\bar\smooth.exe" "--wing settings"
-  CreateShortcut "$SMPROGRAMS\Achmage Wing\Restore Windows.lnk" "$INSTDIR\bar\smooth.exe" "--wing rescue"
-  CreateShortcut "$SMPROGRAMS\Achmage Wing\Start Wing.lnk" "$INSTDIR\bar\smooth.exe" "--wing start"
+  CreateShortcut "$SMPROGRAMS\Achmage Wing\Wing Settings.lnk" "$INSTDIR\wing-session.exe" "settings"
+  CreateShortcut "$SMPROGRAMS\Achmage Wing\Restore Windows.lnk" "$INSTDIR\wing-session.exe" "rescue"
+  CreateShortcut "$SMPROGRAMS\Achmage Wing\Start Wing.lnk" "$INSTDIR\wing-session.exe" "start"
+  CreateShortcut "$SMPROGRAMS\Achmage Wing\Wing Check.lnk" "$INSTDIR\WingCheck.exe"
+  CreateShortcut "$SMPROGRAMS\Achmage Wing\Repair Wing.lnk" "$INSTDIR\wing-session.exe" "repair"
+  CreateShortcut "$SMPROGRAMS\Achmage Wing\Wing Default Apps.lnk" "$INSTDIR\wing-session.exe" "defaults"
   SendMessage 0xffff 0x001A 0 "STR:Environment" /TIMEOUT=2000
   ${GetParameters} $1
   ClearErrors
@@ -201,7 +208,7 @@ Section "Achmage Wing"
     Goto installed
   !insertmacro WingRun "$INSTDIR" "finish"
   StrCmp $0 "0" installed
-  MessageBox MB_OK|MB_ICONEXCLAMATION "Wing installed. Check Task Manager and search with aw status. Run aw finish to complete pending integration." /SD IDOK
+  MessageBox MB_OK|MB_ICONEXCLAMATION "Wing 통합 확인 필요 / Some features need attention. Open Wing Check or Repair Wing from Start." /SD IDOK
   SetErrorLevel 3
   installed:
   ${If} $WasUpgrade == "1"

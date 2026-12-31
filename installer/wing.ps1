@@ -1,6 +1,6 @@
 # Uses the Windows configuration fallback. Nothing in status/doctor changes the desktop.
 [CmdletBinding()]
-param([ValidateSet('settings','defaults','start','off','rescue','status','doctor','unregister','features','configure','apply','stage','upgrade','finish','finish-pca','retire','verify-package','recover','dashboard')][string]$Action='status',[switch]$Objects,[string]$Selection)
+param([ValidateSet('settings','defaults','start','check','repair','heal','off','rescue','status','doctor','unregister','features','configure','apply','stage','upgrade','finish','finish-pca','retire','verify-package','recover','dashboard')][string]$Action='status',[switch]$Objects,[string]$Selection)
 $ErrorActionPreference='Stop'
 if($PSVersionTable.PSVersion.Major -eq 5){$env:PSModulePath=Join-Path $PSHOME 'Modules'}
 function Get-WingSha256([string]$Path){
@@ -106,7 +106,8 @@ function Save-Original {
   if(Test-Path -LiteralPath $OriginalFile){return}
   $old=@(Get-Process -Name smooth -ErrorAction SilentlyContinue | Where-Object {$_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId -and $_.Path -and $_.Path -ne $Bar} | Select-Object -ExpandProperty Path -Unique)
   if($old.Count -gt 1){throw 'Multiple Smooth installations are running. Close duplicates first.'}
-  if( Get-RunValue 'AchmageWing' ){throw 'An existing Wing registration has no matching recovery file.'}
+  $run=Get-RunValue 'AchmageWing'
+  if($run -and $run -notin @((Get-WingLoginCommand),('"'+$Aw+'" start'),('"'+$Bar+'" --wing start'))){throw 'An existing Wing registration has no matching recovery file.'}
   $before=@{Smooth=(Get-RunValue 'Smooth');Running=($old|Select-Object -First 1);Created=(Get-Date).ToUniversalTime().ToString('o')}
   Write-WingText $OriginalFile ($before|ConvertTo-Json -Compress)
   if(!(Test-Path $env:SMOOTH_HOME)){
@@ -137,6 +138,7 @@ function Restore-Previous($old){
   }
 }
 function Stop-Session([bool]$Rescue,[bool]$Restore){
+  Stop-WingGuard
   $old=Read-Original
   if($Restore -or $Rescue){
     Restore-WingMaintenance
@@ -144,7 +146,7 @@ function Stop-Session([bool]$Rescue,[bool]$Restore){
     Undo-WingFolders
     Sync-WingVicinae @{}
   }
-  if((Get-RunValue 'AchmageWing') -in @(('"'+$Aw+'" start'),('"'+$Bar+'" --wing start'))){Set-RunValue 'AchmageWing' ''}
+  if((Get-RunValue 'AchmageWing') -in @((Get-WingLoginCommand),('"'+$Aw+'" start'),('"'+$Bar+'" --wing start'))){Set-RunValue 'AchmageWing' ''}
   if((Test-Path -LiteralPath $SettingsFile) -and (Test-Path -LiteralPath $Aw)){
     & $Aw __stopkeys
     if($LASTEXITCODE -ne 0){throw 'Unable to release Wing shortcuts'}
@@ -163,39 +165,6 @@ function Stop-Session([bool]$Rescue,[bool]$Restore){
   if($Restore -and !$Rescue -and $old){
     [IO.File]::Delete($OriginalFile)
   }
-}
-function Start-Session($c){
-  if(!$c.layout){throw 'Use aw settings before starting Wing.'}
-  if((Get-Layout) -ne $c.layout){$c.layout=Get-Layout;Write-Options $c}
-  Use-Environment $c
-  $required=@{bar='bar\smooth.exe';wm='wm\leopardwm.exe';files='files\rustyfiles.exe';note='apps\wintools.exe';calc='apps\wintools.exe';photo='apps\photoview.exe';media='apps\wintools.exe';shot='capture\wing-capture.exe';record='capture\wing-capture.exe';argus='apps\Argus.exe'}
-  foreach($k in $required.Keys){if($c[$k] -eq '1' -and !(Test-Path -LiteralPath (Join-Path $Root $required[$k]))){throw ("Missing component "+$k)}}
-  if($c.wm -eq '1' -and !(Own-Process $Desktop) -and (Get-Process leopardwm -ErrorAction SilentlyContinue)){throw 'Another LeopardWM is running. No changes made.'}
-  Save-Original
-  $old=Read-Original
-  try{
-    if($c.wm -eq '1' -and !(Own-Process $Desktop)){
-      Write-WingText $env:WING_PROFILE (Profile-Text $c)
-      & $Lwm run
-      if($LASTEXITCODE -ne 0 -or !(Own-Process $Desktop)){throw 'LeopardWM failed readiness check.'}
-    }
-    if($c.bar -eq '1'){
-      if($c.login -eq '1' -and $old.Smooth -and (Get-RunValue 'Smooth') -eq $old.Smooth){Set-RunValue 'Smooth' ''}
-      if($old.Running){Stop-Bar $old.Running}
-      if(!(Own-Process $Bar)){
-        Start-Process -FilePath $Bar
-        Start-Sleep -Milliseconds 1500
-        if(!(Own-Process $Bar)){throw 'Smooth did not start.'}
-      }
-    }else{Restore-Previous $old}
-    if(@('key_files','key_shot','key_record','key_monitor','key_rescue')|Where-Object {$c[$_] -eq '1'}){
-      Start-Process -FilePath $Aw -ArgumentList '__keys' -WindowStyle Hidden
-    }
-    Set-WingFolders $c
-    Sync-WingShellRoutes ($c.associations -eq '1' -and $c.files -eq '1')
-    try{Sync-WingVicinae $c}catch{Write-Warning ("Vicinae: "+$_.Exception.Message)}
-    if($c.login -eq '1'){Set-RunValue 'AchmageWing' ('"'+$Bar+'" --wing start')}
-  }catch{Stop-Session $false $true;throw}
 }
 function Write-Options($c){
   $c.scope=Get-Scope
@@ -258,6 +227,10 @@ function Get-WingDefaultState($cfg) {
 }
 function Show-Diagnostics {
   $items=@(Get-Inventory)
+  $keyId=Get-WingKeysPid
+  "Wing input ready: $([bool]$keyId)"
+  $reportFile=Join-Path $HomeDir 'session-report.json'
+  if(Test-Path -LiteralPath $reportFile){[IO.File]::ReadAllText($reportFile)|ConvertFrom-Json|Format-List}
   "Windows Task Manager -> $((Get-WingTaskManagerState).Label)"
   [PSCustomObject]@{Layout=(Get-Layout);WingProcesses=$items.Count;Startup=[bool](Get-RunValue 'AchmageWing');Recovery=[bool](Read-Original);BuiltInNameIndex=($cfg.name_index -eq '1')} | Format-List
   $items | Format-Table -AutoSize
@@ -291,16 +264,18 @@ function Show-Diagnostics {
     'Retained targets: inspect the service host and its trend. Never close foreign handles.'
   }
 }
+. (Join-Path $PSScriptRoot 'session.ps1')
 . (Join-Path $PSScriptRoot 'maintenance.ps1')
 . (Join-Path $PSScriptRoot 'ownership.ps1')
 . (Join-Path $PSScriptRoot 'restore.ps1')
 . (Join-Path $PSScriptRoot 'settings.ps1')
 . (Join-Path $PSScriptRoot 'defaults-ui.ps1')
+. (Join-Path $PSScriptRoot 'defaults-win10.ps1')
 . (Join-Path $PSScriptRoot 'vicinae.ps1')
 $cfg=Read-Options
 Use-Environment $cfg
 $mutex=$null
-if($Action -notin 'status','doctor','features','defaults','dashboard'){
+if($Action -notin 'status','doctor','features','defaults','dashboard','check'){
   $mutex=[Threading.Mutex]::new($false,('Local\AchmageWing.Config.'+(Get-Scope)))
   try{$owned=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
   if(!$owned){$mutex.Dispose();throw 'Another Wing configuration change is in progress.'}
@@ -331,18 +306,21 @@ switch($Action){
   }
   'dashboard' {Show-WingDashboard;return}
   'stage' {
-    if(!$cfg.layout -or $cfg.scope -ne (Get-Scope)){throw 'Existing user profile is missing'}
+    if($cfg.scope -and $cfg.scope -ne (Get-Scope)){throw 'Existing user profile belongs to another account'}
     Assert-AppsClosed
     try{Stop-Session $false $false}catch{Start-Session $cfg;throw}
     return
   }
   'recover' {Sync-WingShellRoutes $false;Restore-WingMaintenance;Stop-Session $false $false;return}
-  'upgrade' {Initialize-WingCloudNames;Start-Session $cfg;Repair-WingOpenCommands $cfg;return}
-  'finish' {Enable-WingMaintenance;Complete-WingUpgrade;return}
+  'upgrade' {Show-Settings $cfg;return}
+  'finish' {Complete-WingInstall;Complete-WingUpgrade;return}
+  'check' {Start-Process -FilePath (Join-Path $Root 'WingCheck.exe');return}
+  'repair' {Repair-WingSession;return}
+  'heal' {Invoke-WingHeal;return}
   'finish-pca' {Install-WingKeeper;return}
   'retire' {Complete-WingUpgrade;return}
   'configure' {Show-Settings $cfg;return}
-  'start' {Start-Session $cfg;return}
+  'start' {Repair-WingSession;return}
   'off' {Stop-Session $false $true;return}
   'rescue' {Stop-Session $true $false;return}
   'unregister' {Remove-Integrations;Complete-WingUpgrade;return}

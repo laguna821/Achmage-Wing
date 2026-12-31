@@ -23,6 +23,7 @@ jobs:
         shell: pwsh
         run: |
           ./tests/rollback.ps1
+          ./tests/session.ps1
           ./tests/folder-rollback.ps1
           ./tests/default-apps.ps1
           ./tests/vicinae.ps1
