@@ -90,6 +90,7 @@ function Apply-Choices($c,[switch]$AutoDefaults) {
     $cause=$_
     if(Test-Path -LiteralPath $OriginalFile){Stop-Session $false $true}
     Unregister-Apps $previous
+    if($cause.Exception -is [OperationCanceledException]){$restart=$false}
     if($saved){
       Write-WingText $SettingsFile $saved
       if($previous.associations -eq '1'){Register-Apps $previous}
