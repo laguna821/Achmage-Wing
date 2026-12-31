@@ -199,6 +199,10 @@ internal static class WingSetup {
             }
         }
     }
+    // IsAccountSid is false for a work or school account (Microsoft Entra ID).
+    static bool Person(SecurityIdentifier user) {
+        return user.IsAccountSid() || user.Value.StartsWith("S-1-12-1-", StringComparison.Ordinal);
+    }
     static void SetDvr(bool on, string sid) {
         const string owner = "PowerAMD";
         bool ours = Own(owner, sid);
@@ -286,11 +290,12 @@ internal static class WingSetup {
             !Int64.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out born) || born <= 0)
             return 87;
         string sid = args[2], folder = null;
+        int result = 0;
         try {
             using (var self = WindowsIdentity.GetCurrent())
             using (var caller = Process.GetProcessById(pid)) {
                 if (!Environment.Is64BitProcess || !new WindowsPrincipal(self).IsInRole(WindowsBuiltInRole.Administrator) ||
-                    self.User.Value != sid || !self.User.IsAccountSid() ||
+                    self.User.Value != sid || !Person(self.User) ||
                     caller.SessionId != Process.GetCurrentProcess().SessionId ||
                     caller.StartTime.ToFileTimeUtc() != born || caller.HasExited) return 5;
                 string dir = Path.Combine(Programs, "Achmage Wing Setup " + Guid.NewGuid().ToString("N"));
@@ -301,10 +306,8 @@ internal static class WingSetup {
                 string argus = args[1] == "keep" ? null : Stage(dir, @"apps\Argus.exe", ArgusHash);
                 if (args[0] == "install" && !HasService("AchmageWingMaintenance"))
                     Run(Stage(dir, "wing-keeper.exe", KeeperHash), "install " + sid);
-                if (args[1] == "enable") {
-                    int result = Enable(argus, sid, pid, born);
-                    if (result != 0) return result;
-                }
+                // Task Manager may belong to another account or program. The rest does not depend on it.
+                if (args[1] == "enable") result = Enable(argus, sid, pid, born);
                 if (args.Length == 7) Edge(args[6], sid);
                 if (args.Length == 7 && args[5] != "keep") {
                     bool on = args[5] == "vendors-on";
@@ -316,7 +319,7 @@ internal static class WingSetup {
                 }
                 if (args[1] == "restore") Restore(argus, sid);
             }
-            return 0;
+            return result;
         } catch (UnauthorizedAccessException) { return 5; }
           catch (InvalidDataException) { return 13; }
           catch (Exception) { return 31; }

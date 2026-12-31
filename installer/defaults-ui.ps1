@@ -325,7 +325,7 @@ function Connect-WingDefaults($options){
   })
   if(!$todo.Count){return}
   # The choice happens in windows of Windows itself, and a silent setup shows none.
-  if($env:WING_SILENT){Write-WingStep "Run aw defaults to connect $($todo.Count) file types.|aw defaults를 실행하면 파일 형식 $($todo.Count)개를 연결합니다.";return}
+  if($Silent){Write-WingStep "Run aw defaults to connect $($todo.Count) file types.|aw defaults를 실행하면 파일 형식 $($todo.Count)개를 연결합니다.";return}
   Write-WingStep "Setting $($todo.Count) default apps. App chooser windows open for a moment each. Please leave the mouse and keyboard alone until this ends.|기본 앱 $($todo.Count)개를 연결합니다. 앱 선택 창이 잠깐씩 열립니다. 끝날 때까지 마우스와 키보드를 쓰지 마세요."
   try{Set-WingDefaults $todo}
   catch{

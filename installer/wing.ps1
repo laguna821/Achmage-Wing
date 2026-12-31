@@ -3,6 +3,9 @@
 param([ValidateSet('settings','defaults','start','check','repair','heal','off','rescue','status','doctor','unregister','features','install','configure','apply','stage','finish','finish-pca','retire','verify-package','recover','dashboard')][string]$Action='status',[switch]$Objects,[switch]$All,[string]$Selection)
 $ErrorActionPreference='Stop'
 if($PSVersionTable.PSVersion.Major -eq 5){$env:PSModulePath=Join-Path $PSHOME 'Modules'}
+# /S sets this. The taskbar, the window manager and every app opened from them would inherit it.
+$Silent=[bool]$env:WING_SILENT
+$env:WING_SILENT=$null
 $KO=[Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'ko'
 function Local-Label([string]$Text){$v=$Text.Split('|'); if($KO -and $v.Length -gt 1){$v[1]}else{$v[0]}}
 $HomeDir=Join-Path $env:LOCALAPPDATA 'Achmage\Wing'
@@ -222,6 +225,12 @@ function Stop-Session([bool]$Rescue,[bool]$Restore){
   if($failed.Count){throw ($failed -join [Environment]::NewLine)}
   if($Restore -and !$Rescue -and $known){[IO.File]::Delete($OriginalFile)}
 }
+# The new version could not be set up, and the one before it comes back. Only the last step of setup
+# changes the search. So whatever replaced Windows Search before the upgrade still does.
+function Undo-WingUpgrade {
+  Sync-WingShellRoutes $false
+  Stop-Session $false $false
+}
 function Write-Options($c){
   $c.scope=Get-Scope
   $lines=foreach($key in ($c.Keys|Sort-Object)){$key+'='+$c[$key]}
@@ -385,7 +394,10 @@ switch($Action){
       $next=Convert-WingSelection $Selection (Get-Layout)
       if($next.name_index -ne '1' -or $next.files -ne '1' -or $next.menu -ne '1' -or $next.bar -ne '1'){Restore-WingMaintenance}
       Apply-Choices $next
-      if($next.argus -ne $cfg.argus){Sync-WingMachine $false ($next.argus -eq '1')}
+      if($next.argus -ne $cfg.argus){
+        $left=Sync-WingMachine $false ($next.argus -eq '1')
+        if($left){throw (Get-WingSetupProblem $left)}
+      }
     }catch{
       Add-Type -AssemblyName System.Windows.Forms
       [void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'Achmage Wing','OK','Error')
@@ -405,7 +417,7 @@ switch($Action){
     Clear-WingStage $PSScriptRoot
     return
   }
-  'recover' {Sync-WingShellRoutes $false;Restore-WingMaintenance;Stop-Session $false $false;return}
+  'recover' {Undo-WingUpgrade;return}
   'install' {Install-Wing;return}
   'finish' {Complete-WingInstall;Complete-WingUpgrade;return}
   'check' {Start-Process -FilePath (Join-Path $Root 'WingCheck.exe');return}

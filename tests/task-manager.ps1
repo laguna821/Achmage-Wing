@@ -8,7 +8,8 @@ $Root=Join-Path $project ('out\test-integrations-'+[guid]::NewGuid().ToString('N
 foreach($module in 'json','maintenance'){. ([scriptblock]::Create([IO.File]::ReadAllText("$project\installer\$module.ps1")))}
 . ([scriptblock]::Create([IO.File]::ReadAllText("$project\installer\settings.ps1")))
 function Local-Label([string]$Text){$Text.Split('|')[0]}
-function Write-WingStep([string]$Text){}
+$script:said=@()
+function Write-WingStep([string]$Text){$script:said+=$Text.Split('|')[0]}
 $script:state20=[pscustomobject]@{Owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;Service=$false;Route=$false;Ready=$false;Folder='protected';Conflict=$false}
 $script:calls=@()
 $script:broker=$false
@@ -56,9 +57,17 @@ try{
   Assert-TestCase ($script:calls.Count -eq 3) 'Independent registration touched'
   $script:state20.Ready=$false
   $script:state20.Conflict=$true
-  try{Sync-WingMachine $false $true;throw 'Missed conflict'}catch{if($_.Exception.Message -ne (Get-WingSetupProblem 22)){throw}}
-  Assert-TestCase ($script:calls.Count -eq 3) 'Existing provider touched'
+  Assert-TestCase ((Sync-WingMachine $false $true) -eq 22 -and $script:calls.Count -eq 3) 'Existing provider touched, or its reason lost'
+  # The rest of the approval does not depend on it.
+  $script:broker=$false
+  Assert-TestCase ((Sync-WingMachine $true $true) -eq 22 -and $script:broker -and $script:calls[-1] -eq 'install keep') 'Another program in the place of Task Manager stopped the service'
   $script:state20.Conflict=$false
+  # An Argus that was installed on its own, or by another account, shows only behind the approval.
+  $script:state20.Ready=$false;$script:state20.Route=$false
+  foreach($script:code in 21,22,23){
+    Assert-TestCase ((Sync-WingMachine $false $true) -eq $script:code) "What was left alone counts as a failure: $script:code"
+  }
+  $script:code=0;$script:calls=@('','','')
   $script:ha='changed'
   try{Sync-WingMachine $false $true;throw 'Missed integrity mismatch'}catch{if($_.Exception.Message -ne (Get-WingSetupProblem 13)){throw}}
   $script:ha='good'
@@ -72,13 +81,28 @@ try{
   $script:code=0
   $texts=@(5,13,21,22,23,24,31,32,87|ForEach-Object {Get-WingSetupProblem $_})
   Assert-TestCase (@($texts|Where-Object {$_}).Count -eq 9 -and $texts[5] -like '*(24)') 'An exit code has no explanation'
+  # An older Argus behind Ctrl+Alt+Del is as good as none, so a declined approval stays open.
+  $older=[pscustomobject]@{Ready=$true;Route=$true;Folder='protected'}
+  & {
+    function Get-Service($Name,$ErrorAction){$service}
+    function Get-WingSha256($path){if($path -like 'protected*'){$there}else{'new'}}
+    $service=$true;$there='new'
+    Assert-TestCase (!(Test-WingTaskManagerOld $older)) 'The same Argus asks again'
+    $there='old'
+    Assert-TestCase (Test-WingTaskManagerOld $older) 'An older Argus passes for this one'
+    $there='new';$service=$false
+    Assert-TestCase (Test-WingTaskManagerOld $older) 'A missing service passes'
+    $older.Route=$false;$there='old'
+    Assert-TestCase (!(Test-WingTaskManagerOld $older)) 'An Argus of its own gets replaced'
+  }
   # The approval covers what the profile uses, and nothing else happens in this step.
   & {
     $HomeDir=$Root
     $cfg=@{files='1';name_index='1';menu='1';bar='1';argus='1';associations='1';defaults='auto'}
     function Repair-WingOpenCommands($c){}
     function Test-Path {$true}
-    function Sync-WingMachine($search,$argus,$vendor,$edge){$script:asked+=@("$search $argus $vendor $edge")}
+    function Sync-WingMachine($search,$argus,$vendor,$edge){$script:asked+=@("$search $argus $vendor $edge");$left}
+    $left=$null
     function Connect-WingDefaults {throw 'Default apps need no administrator'}
     function Enable-WingSearch {throw 'The search index needs no administrator'}
     $script:asked=@()
@@ -88,6 +112,9 @@ try{
     $cfg.argus='0'
     Enable-WingMaintenance
     Assert-TestCase (($script:asked -join ',') -eq 'True True keep keep,False True keep keep,False False keep keep') 'Wrong approval request'
+    $script:said=@();$left=22
+    Enable-WingMaintenance
+    Assert-TestCase (($script:said -join ',') -eq (Get-WingSetupProblem 22)) 'The user does not hear what was left alone'
   }
   $script:legacy='"'+$Root+'\bar\smooth.exe" --wing media "%1"'
   $script:notifications=0

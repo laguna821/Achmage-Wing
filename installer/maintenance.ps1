@@ -111,6 +111,13 @@ function Get-WingTaskManagerState {
   $label=if($present){if($ours){'Argus (Wing)'}else{'Argus (external)'}}elseif($handler){'other or incomplete'}else{'Windows'}
   [pscustomobject]@{Owner=$owner;Route=$ours;Service=$managed;Ready=$present;Folder=$path;Label=$label;Conflict=([bool]$handler -and !$matchesRoute)}
 }
+# An Argus of an earlier version behind Ctrl+Alt+Del, or one without its service. Wing installed it,
+# so Wing replaces it, and that takes an approval.
+function Test-WingTaskManagerOld($state) {
+  $state.Ready -and $state.Route -and
+    (!(Get-Service -Name ArgusPrivileged -ErrorAction SilentlyContinue) -or
+     (Get-WingSha256 "$($state.Folder)\argus-taskmgr-ui.exe") -ine (Get-WingSha256 "$Root\apps\Argus.exe"))
+}
 # Windows puts the approval prompt in front only for the window that the user is working in.
 # This script has no window of its own, and a prompt behind the taskbar is easily missed.
 function Start-WingElevated([string]$File,[object[]]$Arguments) {
@@ -138,18 +145,15 @@ function Get-WingSetupProblem([int]$code) {
     default {(Local-Label 'The administrator step did not finish.|관리자 설정을 마치지 못했습니다.')+" ($code)"}
   }
 }
+# Gives back 21, 22 or 23 when another account or program already has Task Manager. It keeps it, and
+# everything else of this step is done all the same.
 function Sync-WingMachine([bool]$Maintenance,[bool]$Argus,[ValidateSet('keep','vendors-on','vendors-off')][string]$Vendor='keep',[ValidateSet('keep','normal','saver','extreme')][string]$Edge='keep'){
   $state=Get-WingTaskManagerState
   $keeper=if($Maintenance -and !(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue)){'install'}else{'skip'}
   $route='keep'
+  $left=22
   if($Argus){
-    if(!$state.Ready){$route='enable'}
-    elseif($state.Route){
-      $expected=Get-WingSha256 "$Root\apps\Argus.exe"
-      if(!(Get-Service -Name ArgusPrivileged -ErrorAction SilentlyContinue) -or
-         (Get-WingSha256 "$($state.Folder)\argus-taskmgr-ui.exe") -ine $expected){$route='enable'}
-    }
-    if($state.Conflict){$route='keep'}
+    if(!$state.Conflict -and (!$state.Ready -or (Test-WingTaskManagerOld $state))){$route='enable';$left=31}
   }elseif($state.Route -or $state.Service){$route='restore'}
   if($keeper -ne 'skip' -or $route -ne 'keep' -or $Vendor -ne 'keep' -or $Edge -ne 'keep'){
     $exe=Join-Path $Root 'wing-setup.exe'
@@ -163,12 +167,16 @@ function Sync-WingMachine([bool]$Maintenance,[bool]$Argus,[ValidateSet('keep','v
     try{
       $run=Start-WingElevated $exe $params
       $run.WaitForExit()
-      if($run.ExitCode -ne 0){throw (Get-WingSetupProblem $run.ExitCode)}
+      if($run.ExitCode -in 21,22,23){$left=$run.ExitCode}
+      elseif($run.ExitCode -ne 0){throw (Get-WingSetupProblem $run.ExitCode)}
     }finally{if($run){$run.Dispose()};$caller.Dispose()}
     $state=Get-WingTaskManagerState
   }
   if($Maintenance -and !(Get-Service -Name AchmageWingMaintenance -ErrorAction SilentlyContinue)){throw (Local-Label 'The Wing service was not installed.|Wing 서비스가 설치되지 않았습니다.')}
-  if($Argus -and !$state.Ready){throw (Get-WingSetupProblem $(if($state.Conflict){22}else{31}))}
+  if($Argus -and !$state.Ready){
+    if($left -eq 31){throw (Get-WingSetupProblem $left)}
+    return $left
+  }
   if(!$Argus -and ($state.Route -or $state.Service)){throw (Local-Label 'The Windows Task Manager is not restored yet.|Windows 작업 관리자를 아직 되돌리지 못했습니다.')}
 }
 # The one step of setup that needs an administrator.
@@ -176,7 +184,8 @@ function Enable-WingMaintenance([ValidateSet('keep','vendors-on')][string]$Vendo
   if(!$cfg){throw 'No Wing profile'}
   try{Repair-WingOpenCommands $cfg}catch{Write-Warning $_.Exception.Message}
   $edge=if(Test-Path -LiteralPath (Join-Path $HomeDir 'power-mode')){'keep'}else{'saver'}
-  Sync-WingMachine (Test-WingSearch $cfg) ($cfg.argus -eq '1') $Vendor $edge
+  $left=Sync-WingMachine (Test-WingSearch $cfg) ($cfg.argus -eq '1') $Vendor $edge
+  if($left){Write-WingStep (Get-WingSetupProblem $left)}
   if($edge -eq 'saver'){& "$Root\power.ps1" -Action initialize | Out-Null}
   if($Vendor -eq 'vendors-on'){& "$Root\power.ps1" -Action record-vendors | Out-Null}
 }
