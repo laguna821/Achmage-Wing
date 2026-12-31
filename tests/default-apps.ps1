@@ -181,6 +181,35 @@ Assert-Default (!(Test-WingPickerName 'IeumOffice, other' 'IeumOffice')) 'reject
   Assert-Default (!(Test-WingDefault $entry)) 'an unknown program is not a confirmed restore'
 }
 Initialize-WingDefaultAutomation
+# The packaged Photos handler may have a ProgID in the file-type list only.
+& {
+  $id='AppX'+('a'*32)
+  $entry=@{Extension='.png';Id=$id}
+  $old=[pscustomobject]@{Id=$id;Name='사진'}
+  $other=[pscustomobject]@{Id='AppX'+('b'*32);Name='그림판'}
+  function Get-WingAppName($id){$direct}
+  function Get-WingRegisteredApps($ext){if($ext -ne '.png'){throw 'unexpected lookup'};$registered}
+  $registered=@($other,$old)
+  $direct='Registered directly'
+  Assert-Default ((Get-WingEntryTitle $entry) -ceq $direct) 'prefer the direct ProgID name'
+  $direct=''
+  Assert-Default ((Get-WingEntryTitle $entry) -ceq '사진') 'use the exact packaged handler of that type'
+  Assert-Default (!(Get-WingRegisteredTitle '.png' 'Bad.Id')) 'no lookup for an arbitrary id'
+  Assert-Default (!(Get-WingRegisteredTitle '.png\extra' $id)) 'no lookup for an invalid extension'
+  $registered=@($other)
+  Assert-Default (!(Get-WingRegisteredTitle '.png' $id)) 'the earlier package disappeared'
+  $registered=@($old,$old)
+  Assert-Default (!(Get-WingRegisteredTitle '.png' $id)) 'reject duplicate ids'
+  $registered=@($old,[pscustomobject]@{Id='Other';Name='사진'})
+  Assert-Default (!(Get-WingRegisteredTitle '.png' $id)) 'reject duplicate labels'
+  $registered=@([pscustomobject]@{Id=$id;Name=' '})
+  Assert-Default (!(Get-WingRegisteredTitle '.png' $id)) 'reject an unnamed handler'
+  $registered=@($old)
+  function Get-WingDefaultMethod {'chooser'}
+  $failed=$false
+  try{$null=Get-WingEntryTitle $entry}catch{$failed=$_.Exception.Message -like 'Earlier app is gone*'}
+  Assert-Default $failed 'leave the Windows 10 chooser unchanged'
+}
 # The file type row remains on Windows 11 builds that no longer expose a heading.
 & {
   function Get-WingControl($parent,$id){if($id -in $parent){$id}}

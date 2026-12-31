@@ -52,6 +52,46 @@ public static class WingChooser {
  public static IntPtr View {get {return FindWindowExW(Window,IntPtr.Zero,"DirectUIHWND",null);}}
  public static void Close() {if(Window!=IntPtr.Zero)PostMessageW(Window,0x10,IntPtr.Zero,IntPtr.Zero);}
 }
+namespace Wing {
+  [ComImport, Guid("71e806fb-8dee-46fc-bf8c-7748a8a1ae13"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IObjectWithProgID {
+    [PreserveSig] int ReservedSetProgID([MarshalAs(UnmanagedType.LPWStr)] string value);
+    [PreserveSig] int GetProgID([MarshalAs(UnmanagedType.LPWStr)] out string value);
+  }
+  [ComImport, Guid("F04061AC-1659-4a3f-A954-775AA57FC083"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAssocHandler {
+    [PreserveSig] int GetName([MarshalAs(UnmanagedType.LPWStr)] out string text);
+    [PreserveSig] int GetUIName([MarshalAs(UnmanagedType.LPWStr)] out string text);
+  }
+  [ComImport, Guid("973810ae-9599-4b88-9e4d-6ee98c9552da"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IEnumAssocHandlers {
+    [PreserveSig] int Next(uint count, [MarshalAs(UnmanagedType.Interface)] out IAssocHandler handler, out uint fetched);
+  }
+  public sealed class RegisteredApp {
+    [DllImport("shell32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    static extern int SHAssocEnumHandlers(string ext, uint filter, out IEnumAssocHandlers apps);
+    public string Id, Name;
+    public static RegisteredApp[] ForType(string ext) {
+      IEnumAssocHandlers apps;
+      if(SHAssocEnumHandlers(ext,0,out apps)!=0 || apps==null)return new RegisteredApp[0];
+      var result=new List<RegisteredApp>();
+      try{
+        IAssocHandler app;
+        uint found;
+        while(apps.Next(1,out app,out found)==0 && found==1 && app!=null){
+          try{
+            string name,id;
+            if(app.GetUIName(out name)!=0 || String.IsNullOrWhiteSpace(name))continue;
+            var prog=app as IObjectWithProgID;
+            if(prog==null || prog.GetProgID(out id)!=0)id=null;
+            result.Add(new RegisteredApp{Id=id,Name=name});
+          }finally{Marshal.ReleaseComObject(app);}
+        }
+      }finally{Marshal.ReleaseComObject(apps);}
+      return result.ToArray();
+    }
+  }
+}
 "@
 }
 function Test-WingPickerCaption([string]$caption,[string]$ext){
@@ -297,6 +337,17 @@ function Test-WingDefault($entry){
   $exe=Get-WingAssociation $now 2
   $exe -and $exe -ieq (Get-WingAssociation $entry.Id 2)
 }
+# The shell may list a packaged app for this extension without a separate ProgID key.
+# Only an exact, unique id and an unambiguous picker name can stand in for that key.
+function Get-WingRegisteredTitle([string]$ext,[string]$id){
+  if($ext -cnotmatch '^\.[a-z0-9]{1,20}$' -or $id -notmatch '^AppX[a-z0-9]{32}$'){return}
+  $handlers=@(Get-WingRegisteredApps $ext)
+  $prior=@($handlers|Where-Object {$_.Id -ieq $id})
+  if($prior.Count -ne 1 -or [string]::IsNullOrWhiteSpace($prior[0].Name)){return}
+  $name=$prior[0].Name
+  if(@($handlers|Where-Object {$_.Name -ieq $name}).Count -eq 1){return $name}
+}
+function Get-WingRegisteredApps([string]$ext){[Wing.RegisteredApp]::ForType($ext)}
 function Get-WingEntryTitle($entry){
   $ext=$entry.Extension
   if($entry.Expected){
@@ -304,6 +355,7 @@ function Get-WingEntryTitle($entry){
     return Get-WingPickerTitle $entry.Tool $ext
   }
   $title=Get-WingAppName $entry.Id
+  if(!$title -and (Get-WingDefaultMethod) -eq 'settings'){$title=Get-WingRegisteredTitle $ext $entry.Id}
   if(!$title){throw "Earlier app is gone ($ext)"}
   $title
 }
