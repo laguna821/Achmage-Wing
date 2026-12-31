@@ -14,10 +14,21 @@ function Get-WingPlace([string]$path){
 }
 # The answer has the state, the open folder and the only selected item, one per line.
 function Test-WingArrived($want,$reply){
-  if(![string]$reply[1]){return $false}
-  # RustyFiles can be set to bring its open window forward for these two, whatever it shows.
-  if($want.dir -in 'shell:HomeFolder','shell:MyComputerFolder'){return $true}
+  if(!$reply -or $reply[0] -cne 'ready' -or ![string]$reply[1]){return $false}
   $reply[1] -ieq $want.dir -and ($want.target -ieq $want.dir -or $reply[2] -ieq $want.target)
+}
+function Test-WingWindowPair($expectedWindow){
+  [WingWindow]::Safe($hw,$Owner) -and [WingWindow]::GetForegroundWindow() -eq $expectedWindow
+}
+function Complete-WingHandoff($before,$expectedWindow){
+  $w=$before.win
+  if($w.Busy -or !$w.Document){return}
+  $items=$w.Document.SelectedItems()
+  if($items.Count -gt 1){return}
+  $target=if($items.Count -eq 1){$items.Item(0).Path}else{$before.dir}
+  if($target -ine $before.target -or (Get-WingPlace $w.Document.Folder.Self.Path) -ine $before.dir){return}
+  # Waiting for the reply can give the user time to open another tab or switch windows.
+  if(!$w.Busy -and (Test-WingWindowPair $expectedWindow)){$w.Quit()}
 }
 if($Load){return}
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
@@ -86,14 +97,11 @@ try{
   for($i=0;$i -lt 40;$i++){
     Start-Sleep -Milliseconds 180
     if(![WingWindow]::Safe($hw,$Owner)){return}
-    $front=[WingWindow]::Owner([WingWindow]::GetForegroundWindow())
+    $frontWindow=[WingWindow]::GetForegroundWindow()
+    $front=[WingWindow]::Owner($frontWindow)
     if(!$front -or (Get-Process -Id $front -ErrorAction SilentlyContinue).Path -ine $rf){continue}
     if(!(Test-WingArrived $before @(& $aw search '::wing-current-view'))){continue}
-    # Close only what was handed over. A window the user has moved on in stays.
-    $w=$before.win
-    $items=$w.Document.SelectedItems()
-    $target=if($items.Count -eq 1){$items.Item(0).Path}else{$before.dir}
-    if($items.Count -le 1 -and (Get-WingPlace $w.Document.Folder.Self.Path) -ieq $before.dir -and $target -ieq $before.target){$w.Quit()}
+    Complete-WingHandoff $before $frontWindow
     return
   }
 }finally{[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell)}
