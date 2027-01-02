@@ -206,6 +206,11 @@ unsafe fn serve(mut handle: *mut std::ffi::c_void) {
     let mut m: MSG = std::mem::zeroed();
     while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
         if m.message == WM_TIMER {
+            // Do not reorder Wing and the taskbar in the middle of a capture chord.
+            // The timer stays active and retries once the modifiers have been released.
+            if [0x5b, 0x5c, 0x10].iter().any(|&key| GetAsyncKeyState(key) < 0) {
+                continue;
+            }
             let next = install();
             if !next.is_null() {
                 KillTimer(null_mut(), m.wParam);

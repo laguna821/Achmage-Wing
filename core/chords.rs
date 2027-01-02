@@ -227,6 +227,37 @@ mod tests {
         assert_eq!(b.release(E), Verdict::Pass, "or E stays down for every program");
     }
     #[test]
+    fn capture_press_stays_with_one_handler_until_release() {
+        for (key, command) in [(S, 1), (0x52, 2)] {
+            for win in [WIN, 0x5c] {
+                let mut b = Board::new();
+                b.press(win);
+                b.press(LSHIFT);
+                assert_eq!(b.press(key), Verdict::Run(command));
+                for _ in 0..12 {
+                    assert_eq!(b.press(key), Verdict::Swallow);
+                }
+                assert_eq!(b.release(key), Verdict::Swallow);
+                assert_eq!(b.press(key), Verdict::Run(command));
+                b.release(LSHIFT);
+                b.release(win);
+                assert_eq!(b.press(key), Verdict::Swallow);
+                assert_eq!(b.release(key), Verdict::Swallow);
+                assert_eq!(b.press(key), Verdict::Pass);
+                let k = Event { vk: key, extra: 0, flags: 0, time: 10 };
+                let held = |v| v == win || v == 0x10;
+                let mut c = Chords::new();
+                assert_eq!(c.feed(k, ALL & !(1 << command), held), Verdict::Pass);
+                for other in [0x11, 0x12] {
+                    assert_eq!(c.feed(k, ALL, |v| held(v) || v == other), Verdict::Pass);
+                }
+                for extra in [OWN_KEY, SMOOTH_KEY] {
+                    assert_eq!(c.feed(Event { extra, ..k }, ALL, held), Verdict::Pass);
+                }
+            }
+        }
+    }
+    #[test]
     fn a_disabled_shortcut_stays_with_windows() {
         let mut c = Chords::new();
         let e = Event { vk: E, flags: 0, time: 5, extra: 0 };
