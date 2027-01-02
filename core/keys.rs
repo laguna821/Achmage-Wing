@@ -40,7 +40,7 @@ use windows_sys::Win32::{
 const SHORTCUTS: [(&str, &str, &[&str]); 5] = [
     ("files", "key_files", &["files"]),
     ("shot", "key_shot", &["shot"]),
-    ("record", "key_record", &["rec", "start"]),
+    ("record", "key_record", &["__recordkey"]),
     ("argus", "key_monitor", &["monitor"]),
     ("wm", "key_rescue", &["rescue"]),
 ];
@@ -402,6 +402,11 @@ mod tests {
         schedule_renewal(&pending, || 7);
         assert!(pending.load(Ordering::Relaxed));
         schedule_renewal(&pending, || panic!("a renewal is already pending"));
+    }
+    #[test]
+    fn record_shortcut_uses_the_toggle_without_changing_the_start_command() {
+        assert_eq!(SHORTCUTS[1], ("shot", "key_shot", &["shot"][..]));
+        assert_eq!(SHORTCUTS[2], ("record", "key_record", &["__recordkey"][..]));
     }
     #[test]
     fn bounded_session_retry() {

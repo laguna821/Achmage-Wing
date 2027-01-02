@@ -134,6 +134,10 @@ fn plan(a: &[String]) -> Result<Launch, String> {
             args = vec!["--shot".into()];
             ("shot", "capture/wing-capture.exe", false)
         }
+        ("__recordkey", 0) => {
+            args = vec!["--record-key".into()];
+            ("record", "capture/wing-capture.exe", false)
+        }
         ("rec", 1) if tail[0] == "start" => {
             args = vec!["--clip".into(), "video".into()];
             ("record", "capture/wing-capture.exe", false)
@@ -448,7 +452,15 @@ mod tests {
     #[test]
     fn dedicated_capture() {
         assert_eq!(p(&["rec", "start"]).unwrap().args, ["--clip", "video"]);
-        assert!(p(&["rec", "stop"]).unwrap().wait);
+        let stop = p(&["rec", "stop"]).unwrap();
+        assert_eq!(stop.args, ["--stop"]);
+        assert!(stop.wait);
+        let key = p(&["__recordkey"]).unwrap();
+        assert_eq!(key.feature, "record");
+        assert_eq!(key.exe, "capture/wing-capture.exe");
+        assert_eq!(key.args, ["--record-key"]);
+        assert!(!key.wait);
+        assert!(p(&["__recordkey", "start"]).is_err());
         assert_eq!(p(&["shot"]).unwrap().args, ["--clip"]);
     }
     #[test]

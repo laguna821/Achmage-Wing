@@ -296,7 +296,7 @@ index 208c439fb46b5a565f4cf06576a9483da1e47dbb..d52612decbbca82fb437a7e020df93c3
      fn step_aside_survives_native_start_menu_until_focus_leaves() {
          // Enter game mode when a fullscreen game covers a screen.
 diff --git a/crates/shell/src/input.rs b/crates/shell/src/input.rs
-index 669cb05c28a412061739e2f80d59c8bd659c7441..ceac3f2279761318b99083028f41099e309ba947 100644
+index 669cb05c28a412061739e2f80d59c8bd659c7441..18f5ab0b38a0264765352cce8210f3cddd336836 100644
 --- a/crates/shell/src/input.rs
 +++ b/crates/shell/src/input.rs
 @@ -257,6 +257,11 @@ impl App {
@@ -317,7 +317,7 @@ index 669cb05c28a412061739e2f80d59c8bd659c7441..ceac3f2279761318b99083028f41099e
              }
 +            Key::WingCapture(record) => {
 +                self.close(false);
-+                let command = if record { "record" } else { "shot" };
++                let command = if record { "__recordkey" } else { "shot" };
 +                if let Err(e) = crate::wing_options::act(command, 0) { self.say("Achmage Wing", &e.to_string()); }
 +            }
              Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
@@ -1133,7 +1133,7 @@ index 0000000000000000000000000000000000000000..5a577c432950c5127e13f3a565b4fb84
 +}
 diff --git a/crates/shell/src/wing-features.json b/crates/shell/src/wing-features.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..6eb34e5779374d88520e5ae889746f0894d1c312
+index 0000000000000000000000000000000000000000..357c6261ba371195de68940ed182efa0bc690797
 --- /dev/null
 +++ b/crates/shell/src/wing-features.json
 @@ -0,0 +1,26 @@
@@ -1156,7 +1156,7 @@ index 0000000000000000000000000000000000000000..6eb34e5779374d88520e5ae889746f08
 +  {"key":"media","group":1,"label":"Media player|미디어 플레이어","detail":"|","needs":"","stacked":false,"extensions":["mp3","wav","wma","m4a","aac","flac","mp4","m4v","mkv","avi","wmv","mov","3gp"]},
 +  {"key":"shot","group":2,"label":"Screenshot|화면 캡처","detail":"|","needs":"","stacked":false},
 +  {"key":"key_shot","group":2,"label":"Capture shortcut|화면 캡처 단축키","detail":"Win + Shift + S|Win + Shift + S","needs":"shot","stacked":false},
-+  {"key":"record","group":2,"label":"Screen recording|화면 녹화","detail":"Stop and save with aw rec stop.|녹화 중지와 저장은 aw rec stop","needs":"","stacked":false},
++  {"key":"record","group":2,"label":"Screen recording|화면 녹화","detail":"While recording, press Win + Shift + R again if enabled, or use aw rec stop to save an MP4.|녹화 중에는 켜 둔 Win + Shift + R을 다시 누르거나 aw rec stop으로 MP4를 저장합니다.","needs":"","stacked":false},
 +  {"key":"key_record","group":2,"label":"Recording shortcut|녹화 단축키","detail":"Win + Shift + R|Win + Shift + R","needs":"record","stacked":false},
 +  {"key":"argus","group":2,"label":"Argus Task Manager|Argus 작업 관리자","detail":"Also opens from Ctrl+Alt+Delete on this PC.|이 PC에서 Ctrl+Alt+Delete의 작업 관리자도 Argus로 엽니다.","needs":"","stacked":false},
 +  {"key":"key_monitor","group":2,"label":"Monitor shortcut|자원 관리 단축키","detail":"Ctrl + Shift + Esc|Ctrl + Shift + Esc","needs":"argus","stacked":false},
@@ -1350,7 +1350,7 @@ index 0000000000000000000000000000000000000000..79c3b3f6e6dd7480179164fbcace71cf
 +}
 diff --git a/crates/shell/src/wing_options.rs b/crates/shell/src/wing_options.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b232a40d7e53f12c4aba8ae5582f6f52f072da5a
+index 0000000000000000000000000000000000000000..c4876d4b0a479c67c5b1c769d3295d1e0c2b1c79
 --- /dev/null
 +++ b/crates/shell/src/wing_options.rs
 @@ -0,0 +1,179 @@
@@ -1469,7 +1469,7 @@ index 0000000000000000000000000000000000000000..b232a40d7e53f12c4aba8ae5582f6f52
 +            return Ok(());
 +        }
 +        "undo" => { state.selected = state.original.clone(); return Ok(()); }
-+        "apply" | "defaults" | "dashboard" | "diet" | "insights" | "optimize" | "restore-search" | "benchmark" | "files" | "note" | "photo" | "media" | "calc" | "monitor" | "off" | "rescue" | "shot" | "record" | "stop" => {}
++        "apply" | "defaults" | "dashboard" | "diet" | "insights" | "optimize" | "restore-search" | "benchmark" | "files" | "note" | "photo" | "media" | "calc" | "monitor" | "off" | "rescue" | "shot" | "record" | "__recordkey" | "stop" => {}
 +        _ => return Err(invalid()),
 +    }
 +    let path = std::env::current_exe()?;

@@ -113,7 +113,7 @@ pub fn act(command: &str, index: usize) -> std::io::Result<()> {
             return Ok(());
         }
         "undo" => { state.selected = state.original.clone(); return Ok(()); }
-        "apply" | "defaults" | "dashboard" | "diet" | "insights" | "optimize" | "restore-search" | "benchmark" | "files" | "note" | "photo" | "media" | "calc" | "monitor" | "off" | "rescue" | "shot" | "record" | "stop" => {}
+        "apply" | "defaults" | "dashboard" | "diet" | "insights" | "optimize" | "restore-search" | "benchmark" | "files" | "note" | "photo" | "media" | "calc" | "monitor" | "off" | "rescue" | "shot" | "record" | "__recordkey" | "stop" => {}
         _ => return Err(invalid()),
     }
     let path = std::env::current_exe()?;
