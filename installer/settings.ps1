@@ -216,7 +216,7 @@ function Get-WingDefaultReport($cfg,$include=$null) {
 }
 function Get-WingDefaultIssue($issue){
   switch($issue){
-    'page'    {Local-Label 'Default apps did not open in front.|기본 앱 설정이 앞에 열리지 않았습니다.'}
+    'page'    {Local-Label 'The Default apps page was not ready.|기본 앱 설정에서 파일 형식을 검색할 준비가 되지 않았습니다.'}
     'focus'   {Local-Label 'Setup or Settings was no longer in front.|설치 또는 설정 창이 앞에 없어 중단했습니다.'}
     'input'   {Local-Label 'Mouse or keyboard input stopped setup selection.|마우스나 키보드 입력을 감지해 자동 연결을 멈췄습니다.'}
     'changed' {Local-Label 'A default app changed during setup.|설치 도중 기본 앱이 바뀌어 자동 연결을 멈췄습니다.'}
@@ -312,15 +312,17 @@ function New-WingDefaultReview {
 }
 function Show-WingDefaultReview($options,[switch]$FirstRun) {
   $run=$false
-  $issue=$null;$include=$null
-  if($env:WING_DEFAULTS_REVIEW -match '^([a-z]+)\|(\.[a-z0-9]{1,20}(?:,\.[a-z0-9]{1,20})*)$'){
+  $issue=$null;$include=$null;$submitted=$null
+  $types='\.[a-z0-9]{1,20}(?:,\.[a-z0-9]{1,20})*'
+  if($env:WING_DEFAULTS_REVIEW -match "^([a-z]+)\|($types)(?:\|($types))?$"){
     $issue=$Matches[1];$include=$Matches[2] -split ','
+    if($Matches[3]){$submitted=$Matches[3] -split ','}
   }
   $env:WING_DEFAULTS_REVIEW=$null
   do{
     if($run){
       $issue=$null
-      try{Invoke-WingDefaultAutomation $options $include}
+      try{Invoke-WingDefaultAutomation $options $include $submitted}
       catch{$issue='stopped';Write-Warning $_.Exception.Message}
     }
     $report=Get-WingDefaultReport $options $include
