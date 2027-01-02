@@ -73,6 +73,11 @@ impl Chords {
             return Verdict::Swallow;
         }
         self.taken[i] = None;
+        // A letter held before its modifiers is still ordinary typing. In
+        // particular, pressing Win+Shift during a repeating R must not stop a film.
+        if matches!(k.vk, 0x53 | 0x52) && held(k.vk) {
+            return Verdict::Pass;
+        }
         let win = held(0x5b) || held(0x5c);
         match chord(k.vk, win, held(0x10), held(0x11), held(0x12)) {
             Some(c) if enabled & (1 << c) != 0 => {
@@ -225,6 +230,18 @@ mod tests {
         b.now += 5000;
         b.os.push(E);
         assert_eq!(b.release(E), Verdict::Pass, "or E stays down for every program");
+    }
+    #[test]
+    fn modifiers_added_after_a_letter_never_toggle_capture_on_repeat() {
+        for (key, command) in [(S, 1), (0x52, 2)] {
+            let mut b = Board::new();
+            assert_eq!(b.press(key), Verdict::Pass);
+            b.press(WIN);
+            b.press(LSHIFT);
+            assert_eq!(b.press(key), Verdict::Pass);
+            assert_eq!(b.release(key), Verdict::Pass);
+            assert_eq!(b.press(key), Verdict::Run(command));
+        }
     }
     #[test]
     fn capture_press_stays_with_one_handler_until_release() {
