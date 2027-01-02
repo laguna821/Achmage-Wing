@@ -11,8 +11,8 @@
     },
     "Argus": {
       "repo": "Ray-lea/Argus",
-      "commit": "93879341c36fbc234654d6594be4fe9e6bf06f84",
-      "version": "0.10.0",
+      "commit": "f5dcdf717a2207e322218ed03a403c9b4dbb54e8",
+      "version": "0.10.1",
       "license": "AGPL-3.0-or-later"
     },
     "LeopardWM": {
