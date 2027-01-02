@@ -1,3 +1,83 @@
+diff --git a/plugins/wintools/src/calc/eval.rs b/plugins/wintools/src/calc/eval.rs
+index 5e0e31096d..6c12a9b04b 100644
+--- a/plugins/wintools/src/calc/eval.rs
++++ b/plugins/wintools/src/calc/eval.rs
+@@ -12,7 +12,8 @@ pub fn eval(s: &str) -> Option<f64> { calc(s).map(|n| n.v) }
+ pub fn calc(s: &str) -> Option<Num> { calc_with(s, winrust_common::numbers::decimal_comma()) }
+
+ pub(super) fn calc_with(s: &str, decimal_comma: bool) -> Option<Num> {
+-    let s = winrust_common::numbers::points(s, decimal_comma).replace('×', "*").replace('÷', "/").replace('−', "-");
++    let s: String = s.chars().map(math_width).collect();
++    let s = winrust_common::numbers::points(&s, decimal_comma).replace('×', "*").replace('÷', "/").replace('−', "-");
+     let s: Vec<char> = s.chars().filter(|c| !c.is_whitespace()).collect();
+     if s.len() > 1000 {
+         return None; // also bounds the recursion below
+@@ -210,6 +211,16 @@ pub(super) fn round(v: f64) -> f64 {
+     (v * 1e14).round() / 1e14
+ }
+
++/// Fullwidth digits and mathematical punctuation, as typed by East Asian IMEs or pasted from text.
++/// Rust Search already accepts these; do not lose an operand or operator when cleaning the calculator field.
++pub(super) fn math_width(c: char) -> char {
++    match c {
++        '０'..='９' | '＋' | '－' | '＊' | '／' | '（' | '）' | '，' | '．' | '％' | '＾' | '！' | '＆' | '｜' | '～' | '＜' | '＞' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
++        '。' => '.',
++        _ => c,
++    }
++}
++
+ /// What may stand in the field: digits, operators, the words the buttons write and, for programmers, hex literals.
+ pub fn clean(s: &str, programmer: bool) -> String {
+     let mut out = String::new();
+@@ -231,7 +242,7 @@ pub fn clean(s: &str, programmer: bool) -> String {
+         }
+         run.clear();
+     };
+-    for c in s.chars() {
++    for c in s.chars().map(math_width) {
+         if c.is_ascii_alphabetic() {
+             run.push(c);
+             continue;
+diff --git a/plugins/wintools/src/calc/mod.rs b/plugins/wintools/src/calc/mod.rs
+index 3d08a88c20..5fd3bcac13 100644
+--- a/plugins/wintools/src/calc/mod.rs
++++ b/plugins/wintools/src/calc/mod.rs
+@@ -31,6 +31,7 @@ pub fn run() {
+ fn after_result(r: &str, s: &str) -> Option<String> {
+     // the programmer mode makes 0x15f of 15 and F
+     let (hex, typed) = s.strip_prefix(r).map(|t| ("", t)).or_else(|| Some(("0x", s.strip_prefix("0x")?.strip_prefix(r)?)))?;
++    let typed: String = typed.chars().map(eval::math_width).collect();
+     let new = typed.starts_with(|c: char| c.is_ascii_digit() || ".,(√π".contains(c)) || typed == "e" || eval::FUNCS.iter().chain(&["exp"]).any(|f| typed.starts_with(f));
+     (new || !hex.is_empty()).then(|| format!("{hex}{typed}"))
+ }
+@@ -145,6 +146,27 @@ mod tests {
+         assert_eq!(clean("0xff", false), "0");
+     }
+
++    #[test]
++    fn fullwidth_math_keeps_operands_and_operators() {
++        for (input, normalized, value) in [
++            ("１２＋３", "12+3", 15.0),
++            ("１+2", "1+2", 3.0), ("1＋2", "1+2", 3.0), ("１＋２", "1+2", 3.0),
++            ("（１．５＋２．５）＊２", "(1.5+2.5)*2", 8.0), ("１。５＋2", "1.5+2", 3.5),
++            ("１，５+2", "1,5+2", 3.5), ("２００＋１０％", "200+10%", 220.0),
++            ("３！", "3!", 6.0), ("２＜＜１", "2<<1", 4.0),
++            ("２｜１", "2|1", 3.0), ("６＆３", "6&3", 2.0),
++        ] {
++            for decimal_comma in [false, true] {
++                assert_eq!(clean(input, true), normalized, "{input}");
++                assert_eq!(calc_with(input, decimal_comma).map(|n| n.v), Some(value), "{input}");
++                assert_eq!(calc_with(&clean(input, true), decimal_comma).map(|n| n.v), Some(value), "{input}");
++            }
++        }
++        assert_eq!(calc_with("１．２３４，５６+1", true).map(|n| n.show()).as_deref(), Some("1235.56"));
++        assert_eq!(super::after_result("56", "56１").as_deref(), Some("1"));
++        assert_eq!(super::after_result("56", "56＋"), None);
++    }
++
+     #[test]
+     fn what_follows_a_bracketed_argument_applies_to_the_result() {
+         for (s, v) in [("sin(30)^2", "0.25"), ("log(1000)^2", "9"), ("sqrt(16)!", "24"), ("abs(-3)!", "6"), ("√(9)!", "6"), ("exp(0)%", "0.01"), ("-abs(3)^2", "-9"),
 diff --git a/plugins/wintools/src/notepad/close_tests.rs b/plugins/wintools/src/notepad/close_tests.rs
 index 95b9067d33..9e37bf5cfd 100644
 --- a/plugins/wintools/src/notepad/close_tests.rs
