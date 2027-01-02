@@ -380,4 +380,5 @@ Initialize-WingDefaultAutomation
   $script:bound=@{'.md'='ieum';'.json'='ieum'}
   Assert-Default (!(Test-WingAutoDefaults @{associations='1'})) 'IeumOffice opens its own types without Wing, so that is no yes'
 }
+& "$PSScriptRoot\default-apps-setup.ps1"
 Write-Output "Passed $script:verified Windows default review checks"

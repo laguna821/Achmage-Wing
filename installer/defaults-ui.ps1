@@ -13,7 +13,13 @@ using System.Runtime.InteropServices;
 public static class WingDefaultUia {
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h,out int p);
-
+ [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size, Time; }
+ [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput input);
+ public static uint LastInputTime() {
+  var input=new LastInput { Size=(uint)Marshal.SizeOf(typeof(LastInput)) };
+  if(!GetLastInputInfo(ref input))throw new InvalidOperationException("Cannot verify the last input");
+  return input.Time;
+ }
 }
 public static class WingSettingsHost {
  public delegate bool Enumerate(IntPtr h, IntPtr p);
@@ -138,7 +144,7 @@ function Get-WingPicker($top) {
     if((Get-WingControl $surface 'OpenWith_GroupedAppList')){return $surface}
   }
 }
-function Set-WingPickerSelection([string]$ext,[string]$title,$opened){
+function Set-WingPickerSelection([string]$ext,[string]$title,$opened,$setup=$null){
   $top=Get-WingForegroundHost 'OpenWith' 'Open With'
   if(!$opened -or $top -ne $opened){throw "Windows chooser changed ($ext)"}
   $surface=Get-WingPicker $top
@@ -151,10 +157,12 @@ function Set-WingPickerSelection([string]$ext,[string]$title,$opened){
   $item=$items[0]
   if($item.Current.IsOffscreen){$item.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView();Start-Sleep -Milliseconds 120}
   $selected=$item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+  if($setup){Assert-WingSetupChoice $setup $ext}
   if($top -ne (Get-WingForegroundHost 'OpenWith' 'Open With')){throw "Windows chooser lost focus ($ext)"}
   $selected.Select()
   Start-Sleep -Milliseconds 140
   $button=Get-WingControl $surface 'OpenWith_SingleButton'
+  if($setup){Assert-WingSetupChoice $setup $ext}
   if(!$selected.Current.IsSelected -or !(Test-WingPickerName $item.Current.Name $title) -or !$button.Current.IsEnabled -or $button.Current.Name -notin '기본값 설정','Set default' -or
     (Get-WingControl $surface 'HeaderTextBlock').Current.Name -ne $caption -or $top -ne [WingDefaultUia]::GetForegroundWindow()){throw "Choice changed, cancelled ($ext)"}
   $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -177,13 +185,14 @@ function Test-WingTypeButton($group,$button,[string]$ext){
   $name=$button.Current.Name
   $name -in '기본 앱 선택','기본값 선택','Choose a default','Choose a default app' -or $name -ceq $row
 }
-function Invoke-WingChooserButton($group,$ext){
+function Invoke-WingChooserButton($group,$ext,$setup=$null){
   $button=Get-WingControl $group 'EntityItemButton'
   if(!(Test-WingTypeButton $group $button $ext)){throw 'Default app button not found'}
   if($button.Current.IsOffscreen -or $button.Current.BoundingRectangle.IsEmpty){
     $button.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()
     Start-Sleep -Milliseconds 190
   }
+  if($setup){Assert-WingSetupChoice $setup $ext}
   if(!(Get-WingSettingsPage) -or !(Test-WingTypeButton $group $button $ext)){throw 'Windows Settings or file type changed'}
   # OpenWith can take several seconds to start on its first invocation. Stop waiting
   # if another app takes focus or a chooser that we have seen is dismissed.
@@ -192,6 +201,7 @@ function Invoke-WingChooserButton($group,$ext){
   $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   for($i=0;$i -lt 150;$i++){
     Start-Sleep -Milliseconds 100
+    if($setup){Assert-WingSetupChoice $setup $ext}
     $top=Get-WingForegroundHost 'OpenWith' 'Open With'
     if(!$top){
       if($seen -or [WingDefaultUia]::GetForegroundWindow() -ne $settings){throw 'Windows chooser lost focus'}
@@ -204,11 +214,20 @@ function Invoke-WingChooserButton($group,$ext){
   }
   throw 'Windows did not display a default app chooser'
 }
-function Confirm-WingSelection($entry){
+function Confirm-WingSelection($entry,$opened=$null,$setup=$null){
  for($i=0;$i -lt 34;$i++){
    Start-Sleep -Milliseconds 110
-   if((Test-WingDefault $entry) -and (Get-WingSettingsPage)){return}
+   if($setup){
+     Assert-WingSetupChoice $setup
+     if(!(Get-WingSettingsPage)){
+       if($opened -and $opened -eq (Get-WingForegroundHost 'OpenWith' 'Open With')){continue}
+       $setup.Issue='focus'
+       throw 'Windows Settings lost focus'
+     }
+     if(Test-WingDefault $entry){return}
+   }elseif((Test-WingDefault $entry) -and (Get-WingSettingsPage)){return}
  }
+ if($setup -and (Get-WingExtensionEntry (Get-WingSettingsPage))){$setup.Issue='handler'}
  throw "No verified Windows association for $($entry.Extension)"
 }
 function Get-WingDefaultTypeGroup($page){
@@ -223,35 +242,71 @@ function Get-WingExtensionEntry($page){
  $box=@(Get-WingControls $page 'Edit'|Where-Object {$_.Current.Name -in '파일 형식 또는 링크 형식 입력','Enter a file type or link type'})
  if($box.Count -eq 1){return $box[0]}
 }
-function Enter-WingExtension($ext){
+function Enter-WingExtension($ext,$setup=$null){
  $box=Get-WingExtensionEntry (Get-WingSettingsPage)
  if(!$box){throw 'Open the Default apps settings page'}
+ if($setup){Assert-WingSetupChoice $setup $ext}
  $box.SetFocus()
  $value=$box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
  $value.SetValue('')
  $value.SetValue($ext)
  Start-Sleep -Milliseconds 380
 }
-function Open-WingSearchedType($ext){
- Enter-WingExtension $ext
+function Open-WingSearchedType($ext,$setup=$null){
+ Enter-WingExtension $ext $setup
  for($t=0;$t -lt 16;$t++){
    $page=Get-WingSettingsPage
-   if(!$page){throw 'Settings lost focus during file type search'}
+   if(!$page){
+     if($setup){$setup.Issue='focus'}
+     throw 'Settings lost focus during file type search'
+   }
+   if($setup){Assert-WingSetupChoice $setup $ext}
    $group=Get-WingDefaultTypeGroup $page
    if($group -and ($group.Current.Name -split ',')[0].Trim() -eq $ext){
-     Invoke-WingChooserButton $group $ext
+     Invoke-WingChooserButton $group $ext $setup
      return
    }
    Start-Sleep -Milliseconds 125
  }
+ if($setup){$setup.Issue='search'}
  throw "No exact match found for $ext"
 }
-function Open-WingDefaultPage {
+function Get-WingInputTime {[WingDefaultUia]::LastInputTime()}
+function Test-WingSetupWindow($setup){
+  $setup.Window -gt 0 -and [WingDefaultUia]::GetForegroundWindow().ToInt64() -eq $setup.Window
+}
+# A click can dismiss a picker and put Settings back in front between polls.
+function Assert-WingSetupChoice($setup,$ext=$null){
+  if((Get-WingInputTime) -ne $setup.Input){
+    $setup.Issue='input'
+    throw 'Input during default app selection'
+  }
+  if($ext -and (Get-Choice $ext) -ne $setup.Choices[$ext]){
+    $setup.Issue='changed'
+    throw "Default app changed ($ext)"
+  }
+}
+function Open-WingDefaultPage($setup=$null){
+  if($setup){
+    Assert-WingSetupChoice $setup
+    if(Get-WingExtensionEntry (Get-WingSettingsPage)){return}
+    if(!(Test-WingSetupWindow $setup)){throw 'Wing setup is not in front'}
+  }
   Start-Process -FilePath 'ms-settings:defaultapps'
+  $seen=$false
   for($i=0;$i -lt 65;$i++){
     Start-Sleep -Milliseconds 130
-    try{if(Get-WingExtensionEntry (Get-WingSettingsPage)){return}}catch [System.Windows.Automation.ElementNotAvailableException]{}
+    if($setup){Assert-WingSetupChoice $setup}
+    try{
+      $page=Get-WingSettingsPage
+      if(Get-WingExtensionEntry $page){return}
+      if($setup){
+        if($page){$seen=$true}
+        elseif($seen -or !(Test-WingSetupWindow $setup)){throw 'Settings lost focus while opening'}
+      }
+    }catch [System.Windows.Automation.ElementNotAvailableException]{}
   }
+  if($setup -and !$seen -and (Test-WingSetupWindow $setup)){$setup.Issue='page'}
   throw 'Windows Default apps did not open in the foreground'
 }
 
@@ -359,7 +414,63 @@ function Get-WingEntryTitle($entry){
   if(!$title){throw "Earlier app is gone ($ext)"}
   $title
 }
-function Set-WingDefaults($entries){
+function Write-WingSetupDefaultResult($entries,$pass){
+  $left=@($entries|Where-Object {!(Test-WingDefault $_)})
+  $connected=$entries.Count-$left.Count
+  $types=if($left.Count){$left.Extension -join ', '}else{'-'}
+  Write-WingStep "Default apps pass $pass. Connected $connected/$($entries.Count). Remaining $($left.Count) ($types).|기본 앱 $($pass)차 결과. $connected/$($entries.Count)개 연결, $($left.Count)개 남음 ($types)."
+}
+# Both passes share one mutex. Only the timeouts explicitly marked by the page,
+# search or handler checks can be retried. Picker failures never reset the UI.
+function Set-WingSetupDefaults($entries,$setup){
+  $setup.Input=Get-WingInputTime
+  $pending=$entries
+  foreach($pass in 1,2){
+    $pending=@($pending|Where-Object {!(Test-WingDefault $_)})
+    if(!$pending.Count){return}
+    foreach($entry in $pending){Assert-WingSetupChoice $setup $entry.Extension}
+    if($pass -eq 2){
+      Write-WingSetupDefaultResult $entries 1
+      $setup.Pass=2
+      $message=Local-Label 'Retrying the remaining types once.|남은 형식을 한 번 더 연결합니다.'
+      Write-WingStep ((Get-WingDefaultIssue $setup.Issue)+' '+$message+' '+($pending.Extension -join ', '))
+    }
+    $setup.Issue='focus'
+    try{Open-WingDefaultPage $setup}
+    catch{if($setup.Issue -eq 'page' -and $pass -eq 1){continue};throw}
+    $missed=@()
+    foreach($entry in $pending){
+      $ext=$entry.Extension
+      if(Test-WingDefault $entry){continue}
+      $setup.Issue='focus'
+      Assert-WingSetupChoice $setup $ext
+      if(!(Get-WingExtensionEntry (Get-WingSettingsPage))){throw 'Settings lost focus'}
+      $setup.Issue='chooser'
+      $title=Get-WingEntryTitle $entry
+      try{
+        $opened=Open-WingSearchedType $ext $setup
+        Set-WingPickerSelection $ext $title $opened $setup
+        $setup.Submitted[$ext]=$true
+        Confirm-WingSelection $entry $opened $setup
+      }catch{
+        if($setup.Issue -notin 'search','handler'){throw}
+        if(!(Get-WingExtensionEntry (Get-WingSettingsPage))){$setup.Issue='focus';throw}
+        if(!(Test-WingDefault $entry)){
+          Assert-WingSetupChoice $setup $ext
+          $missed+=$entry
+          $reason=$setup.Issue
+          continue
+        }
+      }
+      Write-WingStep "  $ext  ->  $title"
+    }
+    if(!$missed.Count){return}
+    $setup.Issue=$reason
+    $pending=$missed
+  }
+  throw 'Some file types are still pending'
+}
+function Set-WingDefaults($entries,$setup=$null){
   $method=Get-WingDefaultMethod
   $todo=@($entries|Where-Object {!(Test-WingDefault $_)})
   if(!$method -or !$todo.Count){return}
@@ -371,6 +482,7 @@ function Set-WingDefaults($entries){
     Initialize-WingDefaultAutomation
     $ae=[System.Windows.Automation.AutomationElement]
     $ts=[System.Windows.Automation.TreeScope]
+    if($method -eq 'settings' -and $setup){Set-WingSetupDefaults $todo $setup;return}
     if($method -eq 'settings'){Open-WingDefaultPage}
     foreach($entry in $todo){
       $ext=$entry.Extension
@@ -410,8 +522,13 @@ function Set-WingDefaults($entries){
     }
     if($missed.Count){throw ($missed -join ', ')}
   }finally{
-    if($done.Count){Save-WingChoices $done}
-    $gate.ReleaseMutex();$gate.Dispose()
+    try{
+      if($setup){
+        Write-WingSetupDefaultResult $todo $setup.Pass
+        $done=@($todo|Where-Object {$setup.Submitted[$_.Extension] -and (Test-WingDefault $_)}|ForEach-Object {$_.Extension})
+      }
+      if($done.Count){Save-WingChoices $done}
+    }finally{$gate.ReleaseMutex();$gate.Dispose()}
   }
 }
 # The plan comes from the installed catalog and the user's enabled options only.
@@ -424,7 +541,10 @@ function Get-WingDefaultPlan($options){
     }
   }
 }
-function Invoke-WingDefaultAutomation($options){Set-WingDefaults @(Get-WingDefaultPlan $options)}
+function Invoke-WingDefaultAutomation($options,$include=$null){
+  if($null -eq $include){Set-WingDefaults @(Get-WingDefaultPlan $options)}
+  else{Set-WingDefaults @(Get-WingPendingSetupDefaults $options|Where-Object {$_.Extension -in $include})}
+}
 # Earlier versions kept no answer. On Windows 10 they could not set the types, so nothing shows what
 # the user wanted. On Windows 11 a type that opens in Wing shows that the answer was yes. IeumOffice
 # shows nothing: it opens its own types without Wing, too.
@@ -435,22 +555,40 @@ function Test-WingAutoDefaults($options){
 }
 # For setup and upgrades: only types whose app is still the one from before Wing. A later choice of
 # the user stays, and a type that cannot be set never fails the installation.
-function Connect-WingDefaults($options){
+function Get-WingPendingSetupDefaults($options,$choices=$null){
   $before=Read-WingReceipt $TypeReceipt
   $made=Read-WingReceipt $ChoiceReceipt
-  $todo=@(Get-WingDefaultPlan $options|Where-Object {
+  Get-WingDefaultPlan $options|Where-Object {
     $now=Get-Choice $_.Extension
     # Returning to the original app after Wing set a type is also a user's choice.
     $last=$made[$_.Extension]
     $untouched=if($last){$now -eq $last}else{!$now -or $now -eq $before[$_.Extension] -or $now -like 'AchmageWing.*'}
+    if($null -ne $choices){$choices[$_.Extension]=$now}
     $untouched -and !(Test-WingDefault $_)
-  })
+  }
+}
+function Connect-WingDefaults($options){
+  $choices=@{}
+  $todo=@(Get-WingPendingSetupDefaults $options $choices)
   if(!$todo.Count){return}
   # The choice happens in windows of Windows itself, and a silent setup shows none.
   if($Silent){Write-WingStep "Run aw defaults to connect $($todo.Count) file types.|aw defaults를 실행하면 파일 형식 $($todo.Count)개를 연결합니다.";return}
   Write-WingStep "Setting $($todo.Count) default apps. App chooser windows open for a moment each. Please leave the mouse and keyboard alone until this ends.|기본 앱 $($todo.Count)개를 연결합니다. 앱 선택 창이 잠깐씩 열립니다. 끝날 때까지 마우스와 키보드를 쓰지 마세요."
-  try{Set-WingDefaults $todo}
+  $setup=if($SetupWindow -gt 0 -and (Get-WingDefaultMethod) -eq 'settings'){
+    @{Window=$SetupWindow;Choices=$choices;Submitted=@{};Issue='stopped';Pass=1}
+  }
+  try{Set-WingDefaults $todo $setup}
   catch{
+    if($setup){
+      $left=@($todo|Where-Object {!(Test-WingDefault $_) -and (Get-Choice $_.Extension) -eq $choices[$_.Extension]})
+      Write-WingStep ((Get-WingDefaultIssue $setup.Issue)+' '+($left.Extension -join ', '))
+      if(!$left.Count){return}
+      # Pass only the issue code and eligible extensions to this one review.
+      $env:WING_DEFAULTS_REVIEW=$setup.Issue+'|'+($left.Extension -join ',')
+      try{Start-Process -FilePath $Aw -ArgumentList 'defaults' -WindowStyle Hidden}
+      finally{$env:WING_DEFAULTS_REVIEW=$null}
+      return
+    }
     Write-WingStep ((Local-Label 'These types are left. Run aw defaults to connect them|남은 형식이 있습니다. aw defaults로 이어서 연결하세요')+': '+$_.Exception.Message)
     Start-Process -FilePath $Aw -ArgumentList 'defaults' -WindowStyle Hidden
   }
