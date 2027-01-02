@@ -431,10 +431,10 @@ index ad3c761..97e48b2 100644
          crate::force_fg(hw);
          modes::listen(hw, key);
 diff --git a/plugins/topbar/src/clip/wnd.rs b/plugins/topbar/src/clip/wnd.rs
-index 01dcbb2..29b9244 100644
+index 01dcbb263552d8b9417a95fb5c06e60cf5d47def..1c76bd7f6a1239ed7e3fae1076ce56e046c619f4 100644
 --- a/plugins/topbar/src/clip/wnd.rs
 +++ b/plugins/topbar/src/clip/wnd.rs
-@@ -29,6 +29,15 @@ pub(super) unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LP
+@@ -29,6 +29,19 @@ pub(super) unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LP
          return scroll::dispatch(hw, msg, wp, lp);
      }
      match msg {
@@ -445,12 +445,16 @@ index 01dcbb2..29b9244 100644
 +            })) {
 +                set_video(hw, video);
 +            }
-+            0
++            if GetFocus() == hw && ST.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.video == video)) {
++                crate::wing_capture::MODE_READY as LRESULT
++            } else {
++                0
++            }
 +        }
          modes::CYCLE => {
              if GetFocus() == hw { modes::cycle(hw); }
              0
-@@ -169,6 +178,7 @@ pub(super) unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LP
+@@ -169,6 +182,7 @@ pub(super) unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LP
              0
          }
          WM_DESTROY => {
@@ -550,10 +554,10 @@ index 522e753..913cd0e 100644
  fn curl(c: &shotcfg::Cfg, name: &str, mime: &str, bytes: &[u8]) -> Result<String, String> {
 diff --git a/plugins/topbar/src/wing_capture.rs b/plugins/topbar/src/wing_capture.rs
 new file mode 100644
-index 0000000..1a39385
+index 0000000000000000000000000000000000000000..e7fe1437a76c37f30f911dcbf5e36beced3e9c91
 --- /dev/null
 +++ b/plugins/topbar/src/wing_capture.rs
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,266 @@
 +//! Standalone capture only. No tray, bar, startup tasks or shell hooks.
 +use super::*;
 +use std::time::Duration;
@@ -563,6 +567,11 @@ index 0000000..1a39385
 +};
 +
 +pub(crate) const SET_MODE: u32 = WM_APP + 33;
++pub(crate) const MODE_READY: usize = 0x5747;
++
++fn switch_result(delivered: bool, reply: usize) -> i32 {
++    if delivered && reply == MODE_READY { 0 } else { 8 }
++}
 +
 +pub(crate) fn key(tag: &str) -> Vec<u16> {
 +    #[cfg(test)]
@@ -637,7 +646,12 @@ index 0000000..1a39385
 +                hwnd = FindWindowExW(null_mut(), hwnd, class.as_ptr(), null());
 +                if hwnd.is_null() { break; }
 +                if GetPropW(hwnd, scope.as_ptr()) == hwnd {
-+                    return if PostMessageW(hwnd, SET_MODE, video as usize, 0) != 0 { 0 } else { 8 };
++                    // The UI can reject a switch during a drag, annotation or scroll.
++                    // A queued message alone does not mean the requested mode is active.
++                    let mut reply = 0;
++                    let sent = SendMessageTimeoutW(hwnd, SET_MODE, video as usize, 0,
++                        SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT, 1_500, &mut reply);
++                    return switch_result(sent != 0, reply);
 +                }
 +            }
 +        }
@@ -761,6 +775,13 @@ index 0000000..1a39385
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
++
++    #[test]
++    fn mode_switch_needs_a_positive_reply_from_the_overlay() {
++        assert_eq!(switch_result(true, MODE_READY), 0);
++        assert_eq!(switch_result(true, 0), 8);
++        assert_eq!(switch_result(false, MODE_READY), 8);
++    }
 +
 +    #[test]
 +    fn stop_waits_for_the_recorder_reply_and_ignores_a_second_key() {

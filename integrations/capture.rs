@@ -7,6 +7,11 @@ use windows_sys::Win32::System::Threading::{
 };
 
 pub(crate) const SET_MODE: u32 = WM_APP + 33;
+pub(crate) const MODE_READY: usize = 0x5747;
+
+fn switch_result(delivered: bool, reply: usize) -> i32 {
+    if delivered && reply == MODE_READY { 0 } else { 8 }
+}
 
 pub(crate) fn key(tag: &str) -> Vec<u16> {
     #[cfg(test)]
@@ -81,7 +86,12 @@ fn switch_mode(video: bool) -> i32 {
                 hwnd = FindWindowExW(null_mut(), hwnd, class.as_ptr(), null());
                 if hwnd.is_null() { break; }
                 if GetPropW(hwnd, scope.as_ptr()) == hwnd {
-                    return if PostMessageW(hwnd, SET_MODE, video as usize, 0) != 0 { 0 } else { 8 };
+                    // The UI can reject a switch during a drag, annotation or scroll.
+                    // A queued message alone does not mean the requested mode is active.
+                    let mut reply = 0;
+                    let sent = SendMessageTimeoutW(hwnd, SET_MODE, video as usize, 0,
+                        SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT, 1_500, &mut reply);
+                    return switch_result(sent != 0, reply);
                 }
             }
         }
@@ -205,6 +215,13 @@ pub(super) fn run() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mode_switch_needs_a_positive_reply_from_the_overlay() {
+        assert_eq!(switch_result(true, MODE_READY), 0);
+        assert_eq!(switch_result(true, 0), 8);
+        assert_eq!(switch_result(false, MODE_READY), 8);
+    }
 
     #[test]
     fn stop_waits_for_the_recorder_reply_and_ignores_a_second_key() {
