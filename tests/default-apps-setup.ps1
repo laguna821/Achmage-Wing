@@ -27,7 +27,13 @@ function Write-WingStep($text){$script:steps+=Local-Label $text}
 function Get-WingInputTime {$script:stamp}
 function Test-WingSetupWindow($setup){$setup.Window -eq 71 -and $script:foreground -eq 'setup'}
 function Get-WingSettingsPage {if($script:foreground -eq 'settings'){'settings'}}
-function Get-WingExtensionEntry($page){if($page -eq 'settings'){'edit'}}
+function Get-WingExtensionEntry($page){
+  if($page -ne 'settings'){return}
+  if($scenario -eq 'page-away'){$script:foreground='other';return}
+  if($scenario -eq 'page-input'){$script:stamp++;return}
+  if($scenario -eq 'page-empty' -or ($scenario -eq 'page-late' -and $script:pages -eq 1)){return}
+  'edit'
+}
 function Start-Sleep {}
 function Start-Process($FilePath,$ArgumentList,$WindowStyle){
   if($FilePath -eq 'ms-settings:defaultapps'){
@@ -80,11 +86,18 @@ function Set-WingPickerSelection($ext,$title,$opened,$setup){
   if($scenario -eq 'focus'){$script:foreground='other';return}
   if($scenario -eq 'input'){$script:stamp++;return}
   if($scenario -eq 'changed'){$script:choices[$ext]='Other.Editor';return}
+  if($scenario -eq 'other-id'){$script:choices[$ext]='AchmageWing.photo';return}
+  if($ext -eq '.txt' -and ($scenario -in 'id-stale','id-returned' -or
+      ($scenario -eq 'id-late' -and $script:applied.Count -eq 1))){
+    $script:choices[$ext]='AchmageWing.note';$script:handlers[$ext]='old.exe'
+    return
+  }
   if($ext -eq '.txt' -and ($scenario -in 'never-set','late-partial' -or
       ($scenario -in 'partial','delayed','switch-next' -and $script:applied.Count -eq 1))){return}
   $script:handlers[$ext]='notepad.exe';$script:choices[$ext]='AchmageWing.note'
   if($scenario -eq 'delayed'){$script:handlers['.txt']='notepad.exe';$script:choices['.txt']='AchmageWing.note'}
   if($scenario -eq 'switch-next'){$script:choices['.txt']='User.Editor'}
+  if($scenario -eq 'id-returned'){$script:choices['.txt']='Old'}
 }
 function Reset-WingDefaultPage {throw 'Never close a setup picker after cancellation'}
 function Test-WingSetupCase($scenario){
@@ -106,6 +119,14 @@ Assert-SetupDefault (!$script:pages -and $script:saved.Count -eq 2) 'reuse confi
 Assert-SetupDefault ($script:steps -like 'Default apps pass 1. Connected 2/2.*' -and !($script:steps -like '*Retrying*')) 'first-pass success recorded without a retry'
 Test-WingSetupCase 'never'
 Assert-SetupDefault ($script:pages -eq 2 -and !$script:searches.Count -and $script:review -eq 'page|.txt,.log') 'page retry capped'
+Test-WingSetupCase 'page-late'
+Assert-SetupDefault ($script:pages -eq 2 -and $script:saved.Count -eq 2 -and !$script:review) 'verified Settings opens before the file type input'
+Test-WingSetupCase 'page-empty'
+Assert-SetupDefault ($script:pages -eq 2 -and !$script:searches.Count -and $script:review -eq 'page|.txt,.log') 'a missing search box is a page timeout'
+Test-WingSetupCase 'page-away'
+Assert-SetupDefault ($script:pages -eq 1 -and !$script:searches.Count -and $script:review -eq 'focus|.txt,.log') 'another app replaces the loading page'
+Test-WingSetupCase 'page-input'
+Assert-SetupDefault ($script:pages -eq 1 -and !$script:searches.Count -and $script:review -eq 'input|.txt,.log') 'input while the page loads prevents retry'
 Test-WingSetupCase 'partial'
 Assert-SetupDefault (($script:applied -join ',') -eq '.txt,.log,.txt' -and $script:saved.Count -eq 2 -and !$script:review) 'retry only the unconfirmed handler'
 Assert-SetupDefault (($script:steps -join ' ') -like '*pass 1. Connected 1/2. Remaining 1 (.txt).*Retrying*pass 2. Connected 2/2. Remaining 0*') 'both results use the initial eligible total'
@@ -118,6 +139,14 @@ Assert-SetupDefault ($script:pages -eq 2 -and $script:applied.Count -eq 2 -and $
 Test-WingSetupCase 'never-set'
 Assert-SetupDefault ($script:applied.Count -eq 3 -and ($script:saved -join ',') -eq '.log' -and $script:review -eq 'handler|.txt') 'only real handlers enter the receipt'
 Assert-SetupDefault ($script:steps -like 'Default apps pass 2. Connected 1/2. Remaining 1 (.txt).*') 'report the unconfirmed handler after the retry'
+Test-WingSetupCase 'id-late'
+Assert-SetupDefault (($script:applied -join ',') -eq '.txt,.log,.txt' -and $script:saved.Count -eq 2 -and !$script:review) 'the submitted ProgID alone is not a confirmed executable'
+Test-WingSetupCase 'id-stale'
+Assert-SetupDefault (($script:saved -join ',') -eq '.log' -and $script:review -eq 'handler|.txt|.txt') 'an ineffective submitted ID stays in the setup review'
+Test-WingSetupCase 'other-id'
+Assert-SetupDefault ($script:applied.Count -eq 1 -and $script:review -eq 'changed|.log') 'another Wing ID is a different choice'
+Test-WingSetupCase 'id-returned'
+Assert-SetupDefault ($script:applied.Count -eq 2 -and !$script:review -and $script:choices['.txt'] -eq 'Old') 'a return to the initial choice after observing the submission stays'
 Test-WingSetupCase 'background'
 Assert-SetupDefault ($script:pages -eq 1 -and !$script:searches.Count -and $script:review -eq 'focus|.txt,.log') 'no retry after foreground loss'
 Test-WingSetupCase 'away'
@@ -147,11 +176,32 @@ Assert-SetupDefault ($script:applied.Count -eq 2 -and !$script:review -and $scri
   Assert-SetupDefault (($script:manual -join ',') -eq '.txt') 'a choice changed after the review opened stays'
   Invoke-WingDefaultAutomation $cfg
   Assert-SetupDefault ($script:manual.Count -eq 5) 'standalone manual review still offers all types'
+  $script:choices=@{'.txt'='AchmageWing.photo';'.ini'='Old';'.log'='AchmageWing.note'}
+  Invoke-WingDefaultAutomation $cfg @('.txt','.log','.ini') @('.txt','.log','.ini')
+  Assert-SetupDefault (($script:manual -join ',') -eq '.log') 'a manual retry of a published ID still requires the exact target'
   $view=@{Summary=@{};Hint=@{};AutoButton=@{};CloseButton=@{};Rows=@()}
   foreach($KO in $false,$true){
     Set-WingDefaultReview $view $report 'input'
     $language=if($KO){'마우스.*설정 열기'}else{'Mouse.*open Settings'}
     Assert-SetupDefault ($view.AutoButton.Enabled -and $view.Hint.Text -match $language) 'localized reason and manual action'
+  }
+  & {
+    function Get-WingTypeId {'IeumOffice.TextDocument'}
+    function Read-Options {$cfg}
+    function New-WingDefaultReview {
+      $form=[pscustomobject]@{}
+      $form|Add-Member ScriptMethod add_Shown {param($handler)}
+      $form|Add-Member ScriptMethod ShowDialog {if(!$script:clicked){$script:clicked=$true;'Retry'}else{'Cancel'}}
+      $form|Add-Member ScriptMethod Dispose {}
+      $button=[pscustomobject]@{}
+      $button|Add-Member ScriptMethod add_Click {param($handler)}
+      @{Form=$form;Recheck=$button;Summary=@{};Hint=@{};AutoButton=@{};CloseButton=@{};Rows=@()}
+    }
+    $script:clicked=$false;$script:manual=@()
+    $script:choices=@{'.txt'='IeumOffice.TextDocument';'.log'='Other.Editor'}
+    $env:WING_DEFAULTS_REVIEW='handler|.txt,.log|.txt,.log'
+    Show-WingDefaultReview $cfg
+    Assert-SetupDefault (!$env:WING_DEFAULTS_REVIEW -and ($script:manual -join ',') -eq '.txt') 'the review receives the submitted native ID scope once and skips a new editor'
   }
 }
 & {

@@ -218,7 +218,7 @@ function Confirm-WingSelection($entry,$opened=$null,$setup=$null){
  for($i=0;$i -lt 34;$i++){
    Start-Sleep -Milliseconds 110
    if($setup){
-     Assert-WingSetupChoice $setup
+     Assert-WingSetupChoice $setup $entry.Extension
      if(!(Get-WingSettingsPage)){
        if($opened -and $opened -eq (Get-WingForegroundHost 'OpenWith' 'Open With')){continue}
        $setup.Issue='focus'
@@ -275,25 +275,34 @@ function Get-WingInputTime {[WingDefaultUia]::LastInputTime()}
 function Test-WingSetupWindow($setup){
   $setup.Window -gt 0 -and [WingDefaultUia]::GetForegroundWindow().ToInt64() -eq $setup.Window
 }
+# Windows can publish the new ProgID before its effective executable changes.
+# Once observed, a return to the earlier ID is a separate choice.
+function Test-WingSetupChoice($setup,$ext){
+  $now=Get-Choice $ext
+  if($setup.Submitted[$ext] -and $now -eq $setup.Submitted[$ext]){$setup.Choices[$ext]=$now}
+  $now -eq $setup.Choices[$ext]
+}
 # A click can dismiss a picker and put Settings back in front between polls.
 function Assert-WingSetupChoice($setup,$ext=$null){
   if((Get-WingInputTime) -ne $setup.Input){
     $setup.Issue='input'
     throw 'Input during default app selection'
   }
-  if($ext -and (Get-Choice $ext) -ne $setup.Choices[$ext]){
+  if($ext -and !(Test-WingSetupChoice $setup $ext)){
     $setup.Issue='changed'
     throw "Default app changed ($ext)"
   }
 }
 function Open-WingDefaultPage($setup=$null){
+  $seen=$false
   if($setup){
     Assert-WingSetupChoice $setup
-    if(Get-WingExtensionEntry (Get-WingSettingsPage)){return}
-    if(!(Test-WingSetupWindow $setup)){throw 'Wing setup is not in front'}
+    $page=Get-WingSettingsPage
+    if(Get-WingExtensionEntry $page){return}
+    $seen=[bool]$page
+    if(!$seen -and !(Test-WingSetupWindow $setup)){throw 'Wing setup is not in front'}
   }
   Start-Process -FilePath 'ms-settings:defaultapps'
-  $seen=$false
   for($i=0;$i -lt 65;$i++){
     Start-Sleep -Milliseconds 130
     if($setup){Assert-WingSetupChoice $setup}
@@ -306,7 +315,10 @@ function Open-WingDefaultPage($setup=$null){
       }
     }catch [System.Windows.Automation.ElementNotAvailableException]{}
   }
-  if($setup -and !$seen -and (Test-WingSetupWindow $setup)){$setup.Issue='page'}
+  if($setup){
+    Assert-WingSetupChoice $setup
+    if((Get-WingSettingsPage) -or (!$seen -and (Test-WingSetupWindow $setup))){$setup.Issue='page'}
+  }
   throw 'Windows Default apps did not open in the foreground'
 }
 
@@ -447,10 +459,11 @@ function Set-WingSetupDefaults($entries,$setup){
       if(!(Get-WingExtensionEntry (Get-WingSettingsPage))){throw 'Settings lost focus'}
       $setup.Issue='chooser'
       $title=Get-WingEntryTitle $entry
+      $target=Get-WingTypeId $entry.Tool $ext
       try{
         $opened=Open-WingSearchedType $ext $setup
         Set-WingPickerSelection $ext $title $opened $setup
-        $setup.Submitted[$ext]=$true
+        $setup.Submitted[$ext]=$target
         Confirm-WingSelection $entry $opened $setup
       }catch{
         if($setup.Issue -notin 'search','handler'){throw}
@@ -525,7 +538,9 @@ function Set-WingDefaults($entries,$setup=$null){
     try{
       if($setup){
         Write-WingSetupDefaultResult $todo $setup.Pass
-        $done=@($todo|Where-Object {$setup.Submitted[$_.Extension] -and (Test-WingDefault $_)}|ForEach-Object {$_.Extension})
+        $done=@($todo|Where-Object {
+          $setup.Submitted[$_.Extension] -and (Test-WingDefault $_) -and (Test-WingSetupChoice $setup $_.Extension)
+        }|ForEach-Object {$_.Extension})
       }
       if($done.Count){Save-WingChoices $done}
     }finally{$gate.ReleaseMutex();$gate.Dispose()}
@@ -541,9 +556,9 @@ function Get-WingDefaultPlan($options){
     }
   }
 }
-function Invoke-WingDefaultAutomation($options,$include=$null){
+function Invoke-WingDefaultAutomation($options,$include=$null,$submitted=$null){
   if($null -eq $include){Set-WingDefaults @(Get-WingDefaultPlan $options)}
-  else{Set-WingDefaults @(Get-WingPendingSetupDefaults $options|Where-Object {$_.Extension -in $include})}
+  else{Set-WingDefaults @(Get-WingPendingSetupDefaults $options $null $submitted|Where-Object {$_.Extension -in $include})}
 }
 # Earlier versions kept no answer. On Windows 10 they could not set the types, so nothing shows what
 # the user wanted. On Windows 11 a type that opens in Wing shows that the answer was yes. IeumOffice
@@ -555,7 +570,7 @@ function Test-WingAutoDefaults($options){
 }
 # For setup and upgrades: only types whose app is still the one from before Wing. A later choice of
 # the user stays, and a type that cannot be set never fails the installation.
-function Get-WingPendingSetupDefaults($options,$choices=$null){
+function Get-WingPendingSetupDefaults($options,$choices=$null,$submitted=$null){
   $before=Read-WingReceipt $TypeReceipt
   $made=Read-WingReceipt $ChoiceReceipt
   Get-WingDefaultPlan $options|Where-Object {
@@ -563,6 +578,7 @@ function Get-WingPendingSetupDefaults($options,$choices=$null){
     # Returning to the original app after Wing set a type is also a user's choice.
     $last=$made[$_.Extension]
     $untouched=if($last){$now -eq $last}else{!$now -or $now -eq $before[$_.Extension] -or $now -like 'AchmageWing.*'}
+    if($_.Extension -in $submitted){$untouched=$now -eq (Get-WingTypeId $_.Tool $_.Extension)}
     if($null -ne $choices){$choices[$_.Extension]=$now}
     $untouched -and !(Test-WingDefault $_)
   }
@@ -580,11 +596,15 @@ function Connect-WingDefaults($options){
   try{Set-WingDefaults $todo $setup}
   catch{
     if($setup){
-      $left=@($todo|Where-Object {!(Test-WingDefault $_) -and (Get-Choice $_.Extension) -eq $choices[$_.Extension]})
+      $left=@($todo|Where-Object {!(Test-WingDefault $_) -and (Test-WingSetupChoice $setup $_.Extension)})
       Write-WingStep ((Get-WingDefaultIssue $setup.Issue)+' '+($left.Extension -join ', '))
       if(!$left.Count){return}
       # Pass only the issue code and eligible extensions to this one review.
       $env:WING_DEFAULTS_REVIEW=$setup.Issue+'|'+($left.Extension -join ',')
+      $submitted=@($left|Where-Object {
+        $setup.Submitted[$_.Extension] -and $choices[$_.Extension] -eq $setup.Submitted[$_.Extension]
+      })
+      if($submitted.Count){$env:WING_DEFAULTS_REVIEW+='|'+($submitted.Extension -join ',')}
       try{Start-Process -FilePath $Aw -ArgumentList 'defaults' -WindowStyle Hidden}
       finally{$env:WING_DEFAULTS_REVIEW=$null}
       return
