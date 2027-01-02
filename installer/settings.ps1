@@ -200,7 +200,7 @@ function Get-WingDefaultGroups($rows,$nativeTypes) {
     }
   }
 }
-function Get-WingDefaultReport($cfg) {
+function Get-WingDefaultReport($cfg,$include=$null) {
   $native=@()
   $hive=if($IeumExe -like "$env:LOCALAPPDATA\*"){'HKCU:'}else{'HKLM:'}
   $reg=Get-Item -LiteralPath "$hive\Software\RegisteredApplications" -ErrorAction SilentlyContinue
@@ -208,20 +208,34 @@ function Get-WingDefaultReport($cfg) {
     $cap=Get-Item -LiteralPath "$hive\Software\IeumOffice\Capabilities\FileAssociations" -ErrorAction SilentlyContinue
     if($cap){$native=$cap.GetValueNames()}
   }
-  $rows=@(Get-WingDefaultState $cfg)
+  $rows=@(Get-WingDefaultState $cfg $include)
   $groups=@(Get-WingDefaultGroups $rows $native)
   $count=0;$pending=0
   foreach($row in $rows){$count+=$row.Count;$pending+=$row.Pending.Count}
   [pscustomobject]@{Total=$count;Pending=$pending;Groups=$groups}
 }
-function Set-WingDefaultReview($view,$report) {
+function Get-WingDefaultIssue($issue){
+  switch($issue){
+    'page'    {Local-Label 'The Default apps page was not ready.|기본 앱 설정에서 파일 형식을 검색할 준비가 되지 않았습니다.'}
+    'focus'   {Local-Label 'Setup or Settings was no longer in front.|설치 또는 설정 창이 앞에 없어 중단했습니다.'}
+    'input'   {Local-Label 'Mouse or keyboard input stopped setup selection.|마우스나 키보드 입력을 감지해 자동 연결을 멈췄습니다.'}
+    'changed' {Local-Label 'A default app changed during setup.|설치 도중 기본 앱이 바뀌어 자동 연결을 멈췄습니다.'}
+    'chooser' {Local-Label 'The app or picker could not be verified.|앱 또는 선택 창을 확인할 수 없어 멈췄습니다.'}
+    'search'  {Local-Label 'Settings did not find the exact file type.|설정에서 일치하는 파일 형식을 찾지 못했습니다.'}
+    'handler' {Local-Label 'Windows did not confirm the new defaults.|Windows에서 새 기본 앱 연결을 확인하지 못했습니다.'}
+    default   {Local-Label 'Automatic selection stopped.|자동 연결이 중단됐습니다.'}
+  }
+}
+function Set-WingDefaultReview($view,$report,$issue=$null) {
   $view.Summary.Text=if(!$report.Total){
     Local-Label 'No file types enabled|사용 중인 파일 연결이 없습니다'
   }else{
     (Local-Label '{0} of {1} set    ·    {2} remaining|{1}개 중 {0}개 연결됨    ·    {2}개 남음') -f ($report.Total-$report.Pending),$report.Total,$report.Pending
   }
   $method=Get-WingDefaultMethod
-  $view.Hint.Text=if($report.Pending -and !$method){
+  $view.Hint.Text=if($report.Pending -and $issue){
+    (Get-WingDefaultIssue $issue)+' '+(Local-Label 'Check the remaining types and retry or open Settings.|남은 형식을 확인한 뒤 다시 시도하거나 설정 열기를 누르세요.')
+  }elseif($report.Pending -and !$method){
     Local-Label 'Open Settings, select Choose default apps by file type, then recheck here.|설정 열기를 누르고 파일 형식별 기본 앱 선택에서 아래 확장자를 연결한 뒤 다시 확인하세요.'
   }elseif($report.Pending -and $method -eq 'chooser'){
     Local-Label 'Wing picks the listed apps in the app chooser of Windows, about a second for each type.|자동 연결을 누르면 Windows의 앱 선택 창에서 아래 형식을 차례로 지정합니다. 형식마다 약 1초 걸립니다.'
@@ -298,22 +312,26 @@ function New-WingDefaultReview {
 }
 function Show-WingDefaultReview($options,[switch]$FirstRun) {
   $run=$false
+  $issue=$null;$include=$null;$submitted=$null
+  $types='\.[a-z0-9]{1,20}(?:,\.[a-z0-9]{1,20})*'
+  if($env:WING_DEFAULTS_REVIEW -match "^([a-z]+)\|($types)(?:\|($types))?$"){
+    $issue=$Matches[1];$include=$Matches[2] -split ','
+    if($Matches[3]){$submitted=$Matches[3] -split ','}
+  }
+  $env:WING_DEFAULTS_REVIEW=$null
   do{
-    $issue=$null
     if($run){
-      try{Invoke-WingDefaultAutomation $options}
-      catch{$issue=$_.Exception.Message;Write-Warning $issue}
+      $issue=$null
+      try{Invoke-WingDefaultAutomation $options $include $submitted}
+      catch{$issue='stopped';Write-Warning $_.Exception.Message}
     }
-    $report=Get-WingDefaultReport $options
+    $report=Get-WingDefaultReport $options $include
     if($FirstRun -and !$report.Pending){return}
     $view=New-WingDefaultReview
     try{
-      Set-WingDefaultReview $view $report
-      if($issue){
-        $view.Hint.Text=Local-Label 'Stopped before finishing. Check the remaining items and retry or choose manually.|자동 연결이 중단됐습니다. 남은 항목을 확인한 뒤 다시 시도하거나 직접 선택하세요.'
-      }
+      Set-WingDefaultReview $view $report $issue
       $refresh={
-        try{Set-WingDefaultReview $view (Get-WingDefaultReport (Read-Options))}
+        try{Set-WingDefaultReview $view (Get-WingDefaultReport (Read-Options) $include) $issue}
         catch{$view.Hint.Text=Local-Label 'Could not check associations. Try again.|기본 앱을 확인하지 못했습니다. 다시 확인을 눌러 주세요.'}
       }
       $view.Recheck.add_Click($refresh)

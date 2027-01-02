@@ -6,6 +6,9 @@ if($PSVersionTable.PSVersion.Major -eq 5){$env:PSModulePath=Join-Path $PSHOME 'M
 # /S sets this. The taskbar, the window manager and every app opened from them would inherit it.
 $Silent=[bool]$env:WING_SILENT
 $env:WING_SILENT=$null
+$SetupWindow=0L
+if($Action -eq 'finish'){[void][long]::TryParse($env:WING_SETUP_WINDOW,[ref]$SetupWindow)}
+$env:WING_SETUP_WINDOW=$null
 $ReviewRemoval=$Action -eq 'unregister' -and !$Silent -and $env:WING_INTERACTIVE_REMOVE -eq '1'
 $env:WING_INTERACTIVE_REMOVE=$null
 $KO=[Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'ko'
@@ -297,9 +300,9 @@ function Get-WingPreferredTypes($cfg) {
 }
 # Another Achmage app that the user picked for a type, such as PDFCraft for PDF, stays.
 function Test-WingOtherAchmageApp([string]$ext) {(Get-Choice $ext) -match '^Achmage(?!Wing\.)'}
-function Get-WingDefaultState($cfg) {
+function Get-WingDefaultState($cfg,$include=$null) {
   foreach($row in Get-WingPreferredTypes $cfg){
-    $wanted=@($row.Extensions|Where-Object {!(Test-WingOtherAchmageApp $_)})
+    $wanted=@($row.Extensions|Where-Object {($null -eq $include -or $_ -in $include) -and !(Test-WingOtherAchmageApp $_)})
     $pending=@($wanted|Where-Object {(Get-WingEffectiveApp $_) -ine $row.Executable})
     [pscustomobject]@{Tool=$row.Tool;Count=$wanted.Count;Pending=$pending}
   }

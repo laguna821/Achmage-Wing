@@ -479,7 +479,9 @@ Section "Achmage Wing"
     finish:
     ; Windows shows the approval in front only for the program that the user is working in.
     BringToFront
+    System::Call 'kernel32::SetEnvironmentVariable(t "WING_SETUP_WINDOW", t "$HWNDPARENT")'
     !insertmacro WingRun "$INSTDIR" "finish"
+    System::Call 'kernel32::SetEnvironmentVariable(t "WING_SETUP_WINDOW", p 0)'
     ${If} $0 != "0"
       Call ReadReason
       MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(FinishFailed)" /SD IDCANCEL IDRETRY finish
