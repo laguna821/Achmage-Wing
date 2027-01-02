@@ -1,5 +1,79 @@
+diff --git a/common/src/numbers.rs b/common/src/numbers.rs
+index 6ce05d2b29f53ea398d326fc0cf8687fc9e3452c..fb30db5a0f5967bea0bfaf6fbd6ea5af5694286b 100644
+--- a/common/src/numbers.rs
++++ b/common/src/numbers.rs
+@@ -11,8 +11,8 @@ pub fn decimal_comma() -> bool {
+     })
+ }
+
+-/// The commas of `s`: those between thousands go, one before a fraction becomes a point. "1,000" alone can be either, there
+-/// `decimal_comma` says which.
++/// Normalize decimal fractions to points, removing thousands separators. "1,000" alone can be either, there
++/// `decimal_comma` says which. In a decimal-comma locale, also accept dotted thousands before an explicit fraction.
+ pub fn points(s: &str, decimal_comma: bool) -> String {
+     let mut out = String::with_capacity(s.len());
+     let mut rest = s;
+@@ -20,13 +20,17 @@ pub fn points(s: &str, decimal_comma: bool) -> String {
+         let in_number = |c: char| c.is_ascii_digit() || c == ',' || c == '.';
+         let end = rest.find(|c| !in_number(c)).unwrap_or(rest.len());
+         let (number, tail) = rest.split_at(end);
+-        let (whole, fraction) = number.split_once('.').map_or((number, None), |(w, f)| (w, Some(f)));
+-        let groups: Vec<&str> = whole.split(',').collect();
+-        let thousands = groups.len() > 1
+-            && (1..=3).contains(&groups[0].len()) && !groups[0].starts_with('0') && groups[1..].iter().all(|g| g.len() == 3)
+-            && fraction.is_none_or(|f| !f.contains(','))
+-            && (groups.len() > 2 || fraction.is_some() || !decimal_comma);
+-        out += &number.replace(',', if thousands { "" } else { "." });
++        if decimal_comma && dotted_thousands(number) {
++            out += &number.replace('.', "").replace(',', ".");
++        } else {
++            let (whole, fraction) = number.split_once('.').map_or((number, None), |(w, f)| (w, Some(f)));
++            let groups: Vec<&str> = whole.split(',').collect();
++            let thousands = groups.len() > 1
++                && (1..=3).contains(&groups[0].len()) && !groups[0].starts_with('0') && groups[1..].iter().all(|g| g.len() == 3)
++                && fraction.is_none_or(|f| !f.contains(','))
++                && (groups.len() > 2 || fraction.is_some() || !decimal_comma);
++            out += &number.replace(',', if thousands { "" } else { "." });
++        }
+         let skip = tail.find(in_number).unwrap_or(tail.len());
+         out += &tail[..skip];
+         rest = &tail[skip..];
+@@ -34,6 +38,15 @@ pub fn points(s: &str, decimal_comma: bool) -> String {
+     out
+ }
+
++// Only unambiguous groups followed by a comma fraction: 1.234,56, not a bare 1.234 or a malformed 1.23,56.
++fn dotted_thousands(number: &str) -> bool {
++    let Some((whole, fraction)) = number.split_once(',') else { return false; };
++    let Some((first, rest)) = whole.split_once('.') else { return false; };
++    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
++    (1..=3).contains(&first.len()) && !first.starts_with('0') && digits(first)
++        && rest.split('.').all(|group| group.len() == 3 && digits(group)) && !fraction.is_empty() && digits(fraction)
++}
++
+ /// The `p` of a "p%" at the start of `t` that ends a term, and its length: in 200+10% the ten percent are of the 200.
+ pub fn percent_term(t: &[char]) -> Option<(f64, usize)> {
+     let n = t.iter().take_while(|c| c.is_ascii_digit() || **c == '.').count();
+@@ -53,6 +66,17 @@ mod tests {
+         }
+     }
+
++    #[test]
++    fn periods_in_grouped_decimal_comma_numbers() {
++        for (s, point, comma) in [("1.234,56", "1.234.56", "1234.56"), ("1.234.567,89", "1.234.567.89", "1234567.89"), ("-12.345,6+1,5", "-12.345.6+1.5", "-12345.6+1.5"),
++            ("1.234,567", "1.234.567", "1234.567"), ("1.234", "1.234", "1.234"), ("1.23,56", "1.23.56", "1.23.56"), ("1.234,", "1.234.", "1.234."), ("1.234,5,6", "1.234.5.6", "1.234.5.6"),
++            ("0.123,45", "0.123.45", "0.123.45"), ("1234.567,89", "1234.567.89", "1234.567.89"), ("1.23.456,78", "1.23.456.78", "1.23.456.78"), (".234,56", ".234.56", ".234.56"),
++            ("1..234,56", "1..234.56", "1..234.56"), ("1,234.56+1.5", "1234.56+1.5", "1234.56+1.5"),
++            ("1,234.56+1.234,56", "1234.56+1.234.56", "1234.56+1234.56"), ("1.234,56+2.345,67/1,5", "1.234.56+2.345.67/1.5", "1234.56+2345.67/1.5")] {
++            assert_eq!((points(s, false).as_str(), points(s, true).as_str()), (point, comma), "{s}");
++        }
++    }
++
+     #[test]
+     fn a_percent_ends_its_term() {
+         let p = |s: &str| percent_term(&s.chars().collect::<Vec<_>>());
 diff --git a/plugins/wintools/src/calc/eval.rs b/plugins/wintools/src/calc/eval.rs
-index 5e0e31096d..6c12a9b04b 100644
+index d8f0508ef23852c9626675f3340582a911993bae..ebbe0b71fa8e1aeba90715ed99841352d0dd6a27 100644
 --- a/plugins/wintools/src/calc/eval.rs
 +++ b/plugins/wintools/src/calc/eval.rs
 @@ -12,7 +12,8 @@ pub fn eval(s: &str) -> Option<f64> { calc(s).map(|n| n.v) }
@@ -39,10 +113,10 @@ index 5e0e31096d..6c12a9b04b 100644
              run.push(c);
              continue;
 diff --git a/plugins/wintools/src/calc/mod.rs b/plugins/wintools/src/calc/mod.rs
-index 3d08a88c20..5fd3bcac13 100644
+index 3b9242686be98fb6db60b060557a3ba257f09e57..b88171622aad220e1feacf73281ad56c40c96bdc 100644
 --- a/plugins/wintools/src/calc/mod.rs
 +++ b/plugins/wintools/src/calc/mod.rs
-@@ -31,6 +31,7 @@ pub fn run() {
+@@ -30,6 +30,7 @@ pub fn run() {
  fn after_result(r: &str, s: &str) -> Option<String> {
      // the programmer mode makes 0x15f of 15 and F
      let (hex, typed) = s.strip_prefix(r).map(|t| ("", t)).or_else(|| Some(("0x", s.strip_prefix("0x")?.strip_prefix(r)?)))?;
@@ -50,7 +124,7 @@ index 3d08a88c20..5fd3bcac13 100644
      let new = typed.starts_with(|c: char| c.is_ascii_digit() || ".,(√π".contains(c)) || typed == "e" || eval::FUNCS.iter().chain(&["exp"]).any(|f| typed.starts_with(f));
      (new || !hex.is_empty()).then(|| format!("{hex}{typed}"))
  }
-@@ -145,6 +146,27 @@ mod tests {
+@@ -132,6 +133,27 @@ mod tests {
          assert_eq!(clean("0xff", false), "0");
      }
 
