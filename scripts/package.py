@@ -143,8 +143,24 @@ def build():
     standalone(ROOT)
     for name, args in CRATES.items():
         if name == "smooth":
+            # Match the target and CRT flags used for the taskbar itself.
+            subprocess.run(["cargo", "test", "--release", "--locked", "--target", triple,
+                            "-p", "smooth-platform", "--lib", "wing_capture_owns_exact_enabled_chords_only"],
+                           cwd=paths[name], env=dict(env, RUSTFLAGS="-Ctarget-feature=+crt-static"), check=True)
             standalone(paths[name], *args)
             continue
+        if name == "WinRust":
+            # Exercise the actual patched programs, including the native edit control
+            # and the per-process test events. Do not run unrelated desktop tests.
+            cargo(paths[name], "test", "--release", "--locked", "-p", "winrust-common", "--lib",
+                  "periods_in_grouped_decimal_comma_numbers")
+            cargo(paths[name], "test", "--release", "--locked", "-p", "wintools", "--bin", "wintools",
+                  "--", "--test-threads=1", "closing_after_a_truncated_header_preserves_the_draft",
+                  "partial_restore_keeps_drafts_from_damaged_rows", "only_complete_records_can_supply_a_save_path",
+                  "missing_manifest_or_complete_row_truncation_keeps_unlisted_drafts",
+                  "a_kept_vertical_font_uses_its_horizontal_face", "fullwidth_math_keeps_operands_and_operators")
+            cargo(paths[name], "test", "--release", "--locked", "-p", "topbar", "--bin", "topbar",
+                  "--", "--test-threads=1", "wing_capture::tests::")
         if name == "rustyfiles":
             cargo(paths[name], "test", "--locked", "-p", "rf-win", "--lib", "wing_")
         cargo(paths[name], "build", "--release", "--locked", *args)
