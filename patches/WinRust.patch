@@ -79,7 +79,7 @@ index 3d08a88c20..5fd3bcac13 100644
      fn what_follows_a_bracketed_argument_applies_to_the_result() {
          for (s, v) in [("sin(30)^2", "0.25"), ("log(1000)^2", "9"), ("sqrt(16)!", "24"), ("abs(-3)!", "6"), ("√(9)!", "6"), ("exp(0)%", "0.01"), ("-abs(3)^2", "-9"),
 diff --git a/plugins/wintools/src/notepad/close_tests.rs b/plugins/wintools/src/notepad/close_tests.rs
-index 95b9067d33..9e37bf5cfd 100644
+index 95b9067d3350580f694699062f76864b41c60f0c..f66c508e773ca6cfbf1d128ed107519fed554064 100644
 --- a/plugins/wintools/src/notepad/close_tests.rs
 +++ b/plugins/wintools/src/notepad/close_tests.rs
 @@ -30,13 +30,19 @@ pub(super) fn session_dir() -> Option<PathBuf> {
@@ -147,7 +147,7 @@ index 95b9067d33..9e37bf5cfd 100644
      let path = dir.join(name);
      fs::write(&path, name).unwrap();
 diff --git a/plugins/wintools/src/notepad/session.rs b/plugins/wintools/src/notepad/session.rs
-index a4ee05b566..dbb0d0fb5a 100644
+index a4ee05b56663d6a476a53384146f7360937f4189..dbb0d0fb5abdb6d75f4f76b97092d3f50546dd5a 100644
 --- a/plugins/wintools/src/notepad/session.rs
 +++ b/plugins/wintools/src/notepad/session.rs
 @@ -198,16 +198,18 @@ pub(super) fn restore_session() -> bool {
@@ -176,7 +176,7 @@ index a4ee05b566..dbb0d0fb5a 100644
      }
      struct RestoreGuard;
 diff --git a/plugins/wintools/src/notepad/session_store.rs b/plugins/wintools/src/notepad/session_store.rs
-index 9ab90c7863..6a194f2e8b 100644
+index 9ab90c7863ccf3b805bce6387e8d4208b81c62a1..c5edee8dffb0aa94219440c67f0cb44308c95c38 100644
 --- a/plugins/wintools/src/notepad/session_store.rs
 +++ b/plugins/wintools/src/notepad/session_store.rs
 @@ -38,8 +38,8 @@ pub(super) struct LoadedTab {
@@ -190,15 +190,30 @@ index 9ab90c7863..6a194f2e8b 100644
  }
 
  fn enc_code(enc: Enc) -> &'static str {
-@@ -225,27 +225,25 @@ fn read_bounded(path: &Path) -> Option<Vec<u8>> {
+@@ -224,28 +224,40 @@ fn read_bounded(path: &Path) -> Option<Vec<u8>> {
+     fs::read(path).ok()
  }
 
++// A v1 manifest can be cut exactly between complete rows, or disappear.
++// With no tab count in that format, an unlisted draft may still be the only copy.
++fn unlisted_draft(dir: &Path, loaded: &HashSet<u64>) -> bool {
++    let mut entries = match fs::read_dir(dir) {
++        Ok(entries) => entries,
++        Err(e) => return busy_error(&e),
++    };
++    entries.any(|entry| match entry {
++        Err(_) => true,
++        Ok(e) => parse_prefixed_id(&e.file_name().to_string_lossy(), "tab-", ".txt")
++            .is_some_and(|id| !loaded.contains(&id)),
++    })
++}
++
  pub(super) fn load_session_in(dir: &Path) -> Option<SavedSession> {
 +    let unreadable = || SavedSession { active: 0, tabs: Vec::new(), incomplete: true };
      let raw = match fs::read_to_string(dir.join(MANIFEST_FILE)) {
          Ok(raw) => raw,
 -        Err(e) => return busy_error(&e).then(|| SavedSession { active: 0, tabs: Vec::new(), busy: true }),
-+        Err(e) => return busy_error(&e).then(unreadable),
++        Err(e) => return (busy_error(&e) || unlisted_draft(dir, &HashSet::new())).then(unreadable),
      };
 -    let mut busy = false;
 -    let mut lines = raw.lines();
@@ -228,7 +243,7 @@ index 9ab90c7863..6a194f2e8b 100644
          let (Some(raw_text_id), Some(raw_base_id), Some(enc)) = (parse_manifest_id(cols[0]), parse_manifest_id(cols[1]), parse_enc(cols[2])) else { continue };
          let lf = match cols[3] { "0" => false, "1" => true, _ => continue };
          let modified = match cols[4] { "0" => false, "1" => true, _ => continue };
-@@ -268,7 +266,8 @@ pub(super) fn load_session_in(dir: &Path) -> Option<SavedSession> {
+@@ -268,7 +280,8 @@ pub(super) fn load_session_in(dir: &Path) -> Option<SavedSession> {
              // no size limit: this is unsaved text, and a file that opened under the limit can be larger as UTF-8
              let bytes = match fs::read(tab_file(dir, text_id)) {
                  Ok(bytes) => bytes,
@@ -238,7 +253,7 @@ index 9ab90c7863..6a194f2e8b 100644
              };
              let Ok(s) = String::from_utf8(bytes) else { continue };
              Some(s)
-@@ -277,7 +276,7 @@ pub(super) fn load_session_in(dir: &Path) -> Option<SavedSession> {
+@@ -277,7 +290,7 @@ pub(super) fn load_session_in(dir: &Path) -> Option<SavedSession> {
          };
          let disk = (base_id != 0).then(|| read_bounded(&base_file(dir, base_id))).flatten();
          if disk.is_none() {
@@ -247,7 +262,7 @@ index 9ab90c7863..6a194f2e8b 100644
              base_id = 0;
          }
          if text_id != 0 {
-@@ -291,10 +290,9 @@ pub(super) fn load_session_in(dir: &Path) -> Option<SavedSession> {
+@@ -291,10 +304,9 @@ pub(super) fn load_session_in(dir: &Path) -> Option<SavedSession> {
          }
          tabs.push(LoadedTab { text_id, base_id, path, enc, lf, modified, text, disk });
      }
@@ -256,12 +271,12 @@ index 9ab90c7863..6a194f2e8b 100644
 -    }
 -    Some(SavedSession { active, tabs, busy })
 +    // A missing file has no draft to protect. A skipped row may still have one on disk.
-+    incomplete |= expected != tabs.len();
++    incomplete |= expected != tabs.len() || unlisted_draft(dir, &seen_text_ids);
 +    (incomplete || !tabs.is_empty()).then_some(SavedSession { active, tabs, incomplete })
  }
 
  #[cfg(test)]
-@@ -352,13 +350,13 @@ mod tests {
+@@ -352,13 +364,13 @@ mod tests {
          let dir = TempDir::new("busy");
          let tab = |id| SaveTab { path: None, enc: Enc::Utf8, lf: false, modified: true, text: Payload::Write(id, "draft".into()), disk: Payload::Absent };
          save_session_in(&dir.0, 0, &[tab(1), tab(2)]).unwrap();
@@ -278,10 +293,24 @@ index 9ab90c7863..6a194f2e8b 100644
      }
 
      #[test]
-@@ -386,15 +384,31 @@ mod tests {
+@@ -386,15 +398,45 @@ mod tests {
          assert!(enabled_in(&dir.0));
      }
 
++    #[test]
++    fn missing_manifest_or_complete_row_truncation_keeps_unlisted_drafts() {
++        let dir = TempDir::new("missing-row");
++        assert!(load_session_in(&dir.0).is_none());
++        let draft = tab_file(&dir.0, 7);
++        write_atomic(&draft, "복구할 미저장 초안".as_bytes()).unwrap();
++        assert!(load_session_in(&dir.0).unwrap().incomplete);
++        write_atomic(&tab_file(&dir.0, 3), b"readable").unwrap();
++        write_atomic(&dir.0.join(MANIFEST_FILE), b"v1\t0\n3\t0\tutf8\t0\t1\t\n").unwrap();
++        let got = load_session_in(&dir.0).unwrap();
++        assert!(got.incomplete && got.tabs.len() == 1);
++        assert_eq!(fs::read_to_string(draft).unwrap(), "복구할 미저장 초안");
++    }
++
 +    #[test]
 +    fn only_complete_records_can_supply_a_save_path() {
 +        let dir = TempDir::new("short-path");
@@ -312,10 +341,10 @@ index 9ab90c7863..6a194f2e8b 100644
          assert_eq!(got.tabs[0].text.as_deref(), Some("ok"));
 
 diff --git a/plugins/wintools/src/notepad/actions.rs b/plugins/wintools/src/notepad/actions.rs
-index 8b39191e0a..f4c8ad259f 100644
+index 451863a36948a734f9e906c4eec964a718aa656b..1b8b894fed0b33f720b9d9fada674d7427e73f3c 100644
 --- a/plugins/wintools/src/notepad/actions.rs
 +++ b/plugins/wintools/src/notepad/actions.rs
-@@ -68,8 +68,8 @@ pub(super) fn choose_font() {
+@@ -62,8 +62,8 @@ pub(super) fn choose_font() {
      c.lStructSize = size_of::<CHOOSEFONTW>() as u32;
      c.hwndOwner = main_h();
      c.lpLogFont = &mut lf;
@@ -327,7 +356,7 @@ index 8b39191e0a..f4c8ad259f 100644
      }
  }
 diff --git a/plugins/wintools/src/notepad/face.rs b/plugins/wintools/src/notepad/face.rs
-index a5dd832337..b6d6b7213c 100644
+index a5dd8323373e1fd3e07e1dc2fc91a2e6c4c18d4f..b6d6b7213c24ab3e9681e3a73874a47ab436b1dd 100644
 --- a/plugins/wintools/src/notepad/face.rs
 +++ b/plugins/wintools/src/notepad/face.rs
 @@ -13,6 +13,15 @@ fn line(f: &LOGFONTW, dpi: i32) -> String {
