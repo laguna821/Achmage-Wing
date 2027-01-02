@@ -152,6 +152,8 @@ def build():
         if name == "WinRust":
             # Exercise the actual patched programs, including the native edit control
             # and the per-process test events. Do not run unrelated desktop tests.
+            cargo(paths[name], "test", "--release", "--locked", "-p", "winrust-common", "--lib",
+                  "periods_in_grouped_decimal_comma_numbers")
             cargo(paths[name], "test", "--release", "--locked", "-p", "wintools", "--bin", "wintools",
                   "--", "--test-threads=1", "closing_after_a_truncated_header_preserves_the_draft",
                   "partial_restore_keeps_drafts_from_damaged_rows", "only_complete_records_can_supply_a_save_path",

@@ -29,7 +29,8 @@ class Backports(unittest.TestCase):
         package = (ROOT / "scripts/package.py").read_text(encoding="utf-8")
         for project, names in {
             "smooth": ["wing_capture_owns_exact_enabled_chords_only"],
-            "WinRust": ["closing_after_a_truncated_header_preserves_the_draft",
+            "WinRust": ["periods_in_grouped_decimal_comma_numbers",
+                        "closing_after_a_truncated_header_preserves_the_draft",
                         "partial_restore_keeps_drafts_from_damaged_rows",
                         "missing_manifest_or_complete_row_truncation_keeps_unlisted_drafts",
                         "only_complete_records_can_supply_a_save_path",

@@ -9,8 +9,8 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
-import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +51,10 @@ def main():
     shells = [(label, path) for label, path in found if path]
     if not shells or shells[0][0] != "Windows PowerShell":
         raise SystemExit("Windows PowerShell 5.1 is not on this PC")
-    base = ROOT/"out"/("shell-"+uuid.uuid4().hex)
+    # The rollback probe starts a child in a nested apps folder. CreateProcessW
+    # limits its working directory to MAX_PATH even when long file paths work.
+    (ROOT / 'out').mkdir(exist_ok=True)
+    base = Path(tempfile.mkdtemp(prefix='sh-', dir=ROOT / 'out'))
     failed = 0
     try:
         jobs = {}
