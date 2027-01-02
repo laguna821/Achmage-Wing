@@ -1,3 +1,303 @@
+diff --git a/plugins/wintools/src/notepad/close_tests.rs b/plugins/wintools/src/notepad/close_tests.rs
+index 95b9067d33..9e37bf5cfd 100644
+--- a/plugins/wintools/src/notepad/close_tests.rs
++++ b/plugins/wintools/src/notepad/close_tests.rs
+@@ -30,13 +30,19 @@ pub(super) fn session_dir() -> Option<PathBuf> {
+ }
+
+ fn with_window(test: impl FnOnce(&Path)) {
++    with_empty_window(|dir| {
++        new_tab();
++        assert!(!edit().is_null());
++        test(dir);
++    });
++}
++
++fn with_empty_window(test: impl FnOnce(&Path)) {
+     let dir = session_dir().unwrap();
+     fs::create_dir(&dir).unwrap();
+     unsafe { LoadLibraryW(w("Msftedit.dll").as_ptr()) };
+     let h = window("wr-close-test", "", 860, 600, actions::proc, MAIN, 0);
+     OWNS_SESSION.set(true);
+-    new_tab();
+-    assert!(!edit().is_null());
+     test(&dir);
+     unsafe {
+         if IsWindow(h) != 0 {
+@@ -47,6 +53,41 @@ fn with_window(test: impl FnOnce(&Path)) {
+     fs::remove_dir_all(dir).unwrap();
+ }
+
++#[test]
++fn closing_after_a_truncated_header_preserves_the_draft() {
++    with_empty_window(|dir| {
++        let draft = dir.join("tab-1.txt");
++        let index = dir.join("session.tsv");
++        fs::write(&draft, "유일한 한글 초안 123 漢字").unwrap();
++        fs::write(&index, "v1\t").unwrap();
++        assert!(!super::session::restore_session());
++        RESTORING.set(true);
++        new_tab();
++        RESTORING.set(false);
++        send(main_h(), WM_CLOSE, 0, 0);
++        assert_eq!(unsafe { IsWindow(main_h()) }, 0);
++        assert_eq!(fs::read_to_string(draft).unwrap(), "유일한 한글 초안 123 漢字");
++        assert_eq!(fs::read_to_string(index).unwrap(), "v1\t");
++    });
++}
++
++#[test]
++fn partial_restore_keeps_drafts_from_damaged_rows() {
++    with_empty_window(|dir| {
++        let draft = dir.join("tab-7.txt");
++        fs::write(&draft, "유일한 한글 초안 123 漢字").unwrap();
++        fs::write(dir.join("tab-3.txt"), "readable").unwrap();
++        fs::write(dir.join("session.tsv"), "v1\t0\n3\t0\tutf8\t0\t1\t\n7\t0\tutf8").unwrap();
++        assert!(super::session::restore_session());
++        assert_eq!(text(edit()), "readable");
++        send(main_h(), WM_TIMER, SAVE_TIMER, 0);
++        assert_eq!(fs::read_to_string(draft).unwrap(), "유일한 한글 초안 123 漢字");
++        send(main_h(), WM_CLOSE, 0, 0);
++        assert_eq!(PROMPTS.get(), 1);
++        assert_ne!(unsafe { IsWindow(main_h()) }, 0);
++    });
++}
++
+ fn file(dir: &Path, name: &str) -> HWND {
+     let path = dir.join(name);
+     fs::write(&path, name).unwrap();
+diff --git a/plugins/wintools/src/notepad/session.rs b/plugins/wintools/src/notepad/session.rs
+index a4ee05b566..dbb0d0fb5a 100644
+--- a/plugins/wintools/src/notepad/session.rs
++++ b/plugins/wintools/src/notepad/session.rs
+@@ -198,16 +198,18 @@ pub(super) fn restore_session() -> bool {
+     if !OWNS_SESSION.get() {
+         return false;
+     }
+-    let Some(saved) = (|| {
+-        let _io = lock_session_io(&dir)?;
++    let saved = {
++        let Some(_io) = lock_session_io(&dir) else {
++            OWNS_SESSION.set(false);
++            return false;
++        };
+         if !enabled_in(&dir) {
+-            return None;
++            return false;
+         }
+         load_session_in(&dir)
+-    })() else {
+-        return false;
+     };
+-    if saved.busy {
++    let Some(saved) = saved else { return false };
++    if saved.incomplete {
+         OWNS_SESSION.set(false); // this window leaves the files as they are; closing it asks about unsaved text
+     }
+     struct RestoreGuard;
+diff --git a/plugins/wintools/src/notepad/session_store.rs b/plugins/wintools/src/notepad/session_store.rs
+index 9ab90c7863..6a194f2e8b 100644
+--- a/plugins/wintools/src/notepad/session_store.rs
++++ b/plugins/wintools/src/notepad/session_store.rs
+@@ -38,8 +38,8 @@ pub(super) struct LoadedTab {
+ pub(super) struct SavedSession {
+     pub(super) active: usize,
+     pub(super) tabs: Vec<LoadedTab>,
+-    /// Something saved could not be read just now: the session on disk must not be written over (#2649).
+-    pub(super) busy: bool,
++    /// An incomplete restore must not overwrite or sweep the recovery files (#2649).
++    pub(super) incomplete: bool,
+ }
+
+ fn enc_code(enc: Enc) -> &'static str {
+@@ -225,27 +225,25 @@ fn read_bounded(path: &Path) -> Option<Vec<u8>> {
+ }
+
+ pub(super) fn load_session_in(dir: &Path) -> Option<SavedSession> {
++    let unreadable = || SavedSession { active: 0, tabs: Vec::new(), incomplete: true };
+     let raw = match fs::read_to_string(dir.join(MANIFEST_FILE)) {
+         Ok(raw) => raw,
+-        Err(e) => return busy_error(&e).then(|| SavedSession { active: 0, tabs: Vec::new(), busy: true }),
++        Err(e) => return busy_error(&e).then(unreadable),
+     };
+-    let mut busy = false;
+-    let mut lines = raw.lines();
+-    let header = lines.next()?;
+-    let (ver, active_s) = header.split_once('\t')?;
+-    if ver != HEADER {
+-        return None;
+-    }
+-    let want_active = active_s.parse::<usize>().ok()?;
++    // Never open a truncated last path as if it were a complete file name.
++    let Some((complete, tail)) = raw.rsplit_once('\n') else { return Some(unreadable()) };
++    let mut lines = complete.lines();
++    let Some((HEADER, active_s)) = lines.next().and_then(|s| s.split_once('\t')) else { return Some(unreadable()) };
++    let Ok(want_active) = active_s.parse::<usize>() else { return Some(unreadable()) };
++    let mut expected = lines.clone().count();
++    let mut incomplete = !tail.is_empty() || want_active >= expected;
+     let mut tabs = Vec::new();
+     let mut seen_text_ids = HashSet::new();
+     let mut seen_base_ids = HashSet::new();
+     let mut active = 0usize;
+     for (raw_idx, line) in lines.enumerate() {
+         let cols: Vec<&str> = line.split('\t').collect();
+-        if cols.len() != 6 {
+-            continue;
+-        }
++        if cols.len() != 6 { continue; }
+         let (Some(raw_text_id), Some(raw_base_id), Some(enc)) = (parse_manifest_id(cols[0]), parse_manifest_id(cols[1]), parse_enc(cols[2])) else { continue };
+         let lf = match cols[3] { "0" => false, "1" => true, _ => continue };
+         let modified = match cols[4] { "0" => false, "1" => true, _ => continue };
+@@ -268,7 +266,8 @@ pub(super) fn load_session_in(dir: &Path) -> Option<SavedSession> {
+             // no size limit: this is unsaved text, and a file that opened under the limit can be larger as UTF-8
+             let bytes = match fs::read(tab_file(dir, text_id)) {
+                 Ok(bytes) => bytes,
+-                Err(e) => { busy |= busy_error(&e); continue }
++                Err(e) if e.kind() == ErrorKind::NotFound => { expected -= 1; continue; }
++                Err(_) => continue,
+             };
+             let Ok(s) = String::from_utf8(bytes) else { continue };
+             Some(s)
+@@ -277,7 +276,7 @@ pub(super) fn load_session_in(dir: &Path) -> Option<SavedSession> {
+         };
+         let disk = (base_id != 0).then(|| read_bounded(&base_file(dir, base_id))).flatten();
+         if disk.is_none() {
+-            busy |= base_id != 0 && fs::File::open(base_file(dir, base_id)).is_err_and(|e| busy_error(&e));
++            incomplete |= base_id != 0 && fs::File::open(base_file(dir, base_id)).is_err_and(|e| busy_error(&e));
+             base_id = 0;
+         }
+         if text_id != 0 {
+@@ -291,10 +290,9 @@ pub(super) fn load_session_in(dir: &Path) -> Option<SavedSession> {
+         }
+         tabs.push(LoadedTab { text_id, base_id, path, enc, lf, modified, text, disk });
+     }
+-    if tabs.is_empty() && !busy {
+-        return None;
+-    }
+-    Some(SavedSession { active, tabs, busy })
++    // A missing file has no draft to protect. A skipped row may still have one on disk.
++    incomplete |= expected != tabs.len();
++    (incomplete || !tabs.is_empty()).then_some(SavedSession { active, tabs, incomplete })
+ }
+
+ #[cfg(test)]
+@@ -352,13 +350,13 @@ mod tests {
+         let dir = TempDir::new("busy");
+         let tab = |id| SaveTab { path: None, enc: Enc::Utf8, lf: false, modified: true, text: Payload::Write(id, "draft".into()), disk: Payload::Absent };
+         save_session_in(&dir.0, 0, &[tab(1), tab(2)]).unwrap();
+-        assert!(!load_session_in(&dir.0).unwrap().busy);
++        assert!(!load_session_in(&dir.0).unwrap().incomplete);
+         let held = fs::OpenOptions::new().read(true).share_mode(0).open(tab_file(&dir.0, 2)).unwrap();
+         let got = load_session_in(&dir.0).unwrap();
+-        assert!(got.busy && got.tabs.len() == 1);
++        assert!(got.incomplete && got.tabs.len() == 1);
+         drop(held);
+         let _manifest = fs::OpenOptions::new().read(true).share_mode(0).open(dir.0.join(MANIFEST_FILE)).unwrap();
+-        assert!(load_session_in(&dir.0).unwrap().busy);
++        assert!(load_session_in(&dir.0).unwrap().incomplete);
+     }
+
+     #[test]
+@@ -386,15 +384,31 @@ mod tests {
+         assert!(enabled_in(&dir.0));
+     }
+
++    #[test]
++    fn only_complete_records_can_supply_a_save_path() {
++        let dir = TempDir::new("short-path");
++        let index = dir.0.join(MANIFEST_FILE);
++        assert!(load_session_in(&dir.0).is_none());
++        write_atomic(&tab_file(&dir.0, 7), b"draft").unwrap();
++        write_atomic(&index, b"v1\t0\n7\t0\tutf8\t0\t1\tnotes").unwrap();
++        let got = load_session_in(&dir.0).unwrap();
++        assert!(got.incomplete && got.tabs.is_empty());
++        write_atomic(&index, b"v1\t0\n7\t0\tutf8\t0\t1\tnotes.txt\n").unwrap();
++        let got = load_session_in(&dir.0).unwrap();
++        assert!(!got.incomplete);
++        assert_eq!(got.tabs[0].path.as_deref(), Some(Path::new("notes.txt")));
++    }
++
+     #[test]
+     fn load_skips_corrupt_entries_and_missing_tab_files() {
+         let dir = TempDir::new("corrupt");
+         write_atomic(&dir.0.join(MANIFEST_FILE), b"v2\t0\n").unwrap();
+-        assert!(load_session_in(&dir.0).is_none());
++        assert!(load_session_in(&dir.0).unwrap().incomplete);
+         write_atomic(&tab_file(&dir.0, 7), b"ok").unwrap();
+         let bad = "v1\t99\nbad-line\n1\t0\tutf8\t0\t1\t\n2\t0\tbogus\t0\t1\t\n0\t0\tutf8\t0\t1\t\n7\t0\tutf8\t0\t0\t\n";
+         write_atomic(&dir.0.join(MANIFEST_FILE), bad.as_bytes()).unwrap();
+         let got = load_session_in(&dir.0).unwrap();
++        assert!(got.incomplete);
+         assert_eq!((got.active, got.tabs.len(), got.tabs[0].text_id), (0, 1, 7));
+         assert_eq!(got.tabs[0].text.as_deref(), Some("ok"));
+
+diff --git a/plugins/wintools/src/notepad/actions.rs b/plugins/wintools/src/notepad/actions.rs
+index 8b39191e0a..f4c8ad259f 100644
+--- a/plugins/wintools/src/notepad/actions.rs
++++ b/plugins/wintools/src/notepad/actions.rs
+@@ -68,8 +68,8 @@ pub(super) fn choose_font() {
+     c.lStructSize = size_of::<CHOOSEFONTW>() as u32;
+     c.hwndOwner = main_h();
+     c.lpLogFont = &mut lf;
+-    c.Flags = CF_SCREENFONTS | CF_INITTOLOGFONTSTRUCT;
+-    if unsafe { ChooseFontW(&mut c) } != 0 && set_editor_font(lf) {
++    c.Flags = CF_SCREENFONTS | CF_INITTOLOGFONTSTRUCT | CF_NOVERTFONTS;
++    if unsafe { ChooseFontW(&mut c) } != 0 && super::face::horizontal_face(&mut lf) && set_editor_font(lf) {
+         super::face::keep(&lf);
+     }
+ }
+diff --git a/plugins/wintools/src/notepad/face.rs b/plugins/wintools/src/notepad/face.rs
+index a5dd832337..b6d6b7213c 100644
+--- a/plugins/wintools/src/notepad/face.rs
++++ b/plugins/wintools/src/notepad/face.rs
+@@ -13,6 +13,15 @@ fn line(f: &LOGFONTW, dpi: i32) -> String {
+     [f.lfHeight.to_string(), dpi.to_string(), f.lfWeight.to_string(), f.lfItalic.to_string(), f.lfCharSet.to_string(), from_w(&f.lfFaceName)].join("\t")
+ }
+
++// Windows exposes vertical CJK faces with an @ prefix. Notepad lays text out horizontally.
++pub(super) fn horizontal_face(f: &mut LOGFONTW) -> bool {
++    if f.lfFaceName[0] == u16::from(b'@') {
++        f.lfFaceName.copy_within(1.., 0);
++        f.lfFaceName[31] = 0;
++    }
++    f.lfFaceName[0] != 0 && f.lfFaceName[0] != u16::from(b'@')
++}
++
+ /// The font of such a line, at the size it has on a screen of `dpi`.
+ fn parse(s: &str, dpi: i32) -> Option<LOGFONTW> {
+     let mut parts = s.trim_end_matches(['\r', '\n']).splitn(6, '\t');
+@@ -27,7 +36,7 @@ fn parse(s: &str, dpi: i32) -> Option<LOGFONTW> {
+     f.lfCharSet = parts.next()?.parse().ok()?;
+     let name: Vec<u16> = parts.next()?.encode_utf16().collect();
+     f.lfFaceName.get_mut(..name.len()).filter(|_| (1..32).contains(&name.len()))?.copy_from_slice(&name);
+-    Some(f)
++    horizontal_face(&mut f).then_some(f)
+ }
+
+ pub(super) fn load() -> Option<LOGFONTW> {
+@@ -56,6 +65,22 @@ mod tests {
+         assert_eq!(parse(s, 144).unwrap().lfHeight, -36); // the same size on a denser screen
+     }
+
++    #[test]
++    fn a_kept_vertical_font_uses_its_horizontal_face() {
++        for (vertical, horizontal, charset) in [
++            ("@Microsoft YaHei UI", "Microsoft YaHei UI", 134),
++            ("@微软雅黑", "微软雅黑", 134),
++            ("@MS Gothic", "MS Gothic", 128),
++            ("@Malgun Gothic", "Malgun Gothic", 129),
++        ] {
++            let old = format!("-24\t96\t700\t255\t{charset}\t{vertical}");
++            let wanted = format!("-36\t144\t700\t255\t{charset}\t{horizontal}");
++            let f = parse(&old, 144).unwrap();
++            assert_eq!(line(&f, 144), wanted);
++        }
++        assert!(parse("-24\t96\t400\t0\t134\t@", 96).is_none());
++    }
++
+     #[test]
+     fn a_damaged_line_is_no_font() {
+         let long = format!("-24\t96\t400\t0\t0\t{}", "x".repeat(32));
 diff --git a/plugins/topbar/src/clip.rs b/plugins/topbar/src/clip.rs
 index aee41d0..03580fc 100644
 --- a/plugins/topbar/src/clip.rs
