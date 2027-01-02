@@ -1,8 +1,15 @@
 # Achmage Wing
 
-**[Windows 10·11 x64 설치 파일 다운로드 · v1.5.1](https://github.com/laguna821/Achmage-Wing/releases/download/v1.5.1/Achmage-Wing-Setup-1.5.1-x64.exe)** · [English](README.en.md) · [검증 기준](docs/acceptance.md) · [라이선스와 출처](THIRD-PARTY-NOTICES.md)
+**[Windows 10·11 x64 설치 파일 다운로드 · v1.5.2](https://github.com/laguna821/Achmage-Wing/releases/download/v1.5.2/Achmage-Wing-Setup-1.5.2-x64.exe)** · [English](README.en.md) · [검증 기준](docs/acceptance.md) · [라이선스와 출처](THIRD-PARTY-NOTICES.md)
 
-작업표시줄, 창 배치, 파일 검색과 기본 앱을 한 곳에서 설정합니다. 설치할 때 원하는 항목만 선택하세요. 이음오피스와 Vicinae는 별도 설치된 경우에 연동됩니다. 이전 버전 위에서 실행하면 설정을 유지한 채 업데이트하고, 같은 버전 위에서 실행하면 빠진 부분을 다시 설치합니다. 설치 파일은 코드 서명이 없으며 [릴리스](https://github.com/laguna821/Achmage-Wing/releases/tag/v1.5.1)의 SHA256SUMS로 다운로드를 확인할 수 있습니다.
+작업표시줄, 창 배치, 파일 검색과 기본 앱을 한 곳에서 설정합니다. 설치할 때 원하는 항목만 선택하세요. 이음오피스와 Vicinae는 별도 설치된 경우에 연동됩니다. 이전 버전 위에서 실행하면 설정을 유지한 채 업데이트하고, 같은 버전 위에서 실행하면 빠진 부분을 다시 설치합니다. 설치 파일은 코드 서명이 없으며 [릴리스](https://github.com/laguna821/Achmage-Wing/releases/tag/v1.5.2)의 SHA256SUMS로 다운로드를 확인할 수 있습니다.
+
+## 1.5.2에서 달라진 점
+
+- **메모장과 계산기**　세션을 온전히 읽을 수 없으면 기존 복구 파일을 덮어쓰지 않습니다. 복원한 창을 닫을 때 저장 여부를 물을 수 있습니다. 목록에서 빠진 초안은 자동으로 열리지 않으니 %LOCALAPPDATA%\WinRust\notepad-session 폴더의 tab-*.txt 사본을 확인하세요. 세로 글꼴로 저장된 맑은 고딕 등은 가로로 표시합니다. 계산기에 `１２＋３`을 붙여 넣으면 `15`가 됩니다.
+- **캡처와 녹화**　단축키를 켠 경우 **Win+Shift+S**로 사진, **Win+Shift+R**로 녹화 준비 화면을 엽니다. 영역을 선택한 상태에서 두 키로 모드를 바꿀 수 있습니다. 녹화 버튼을 누른 뒤 **Win+Shift+R**을 다시 누르면 녹화를 끝내고 MP4로 저장합니다. 녹화 중 사진 단축키는 녹화에 영향을 주지 않습니다. 명령줄에서는 계속 `aw rec start`와 `aw rec stop`을 사용합니다.
+- **Windows 11 기본 앱**　설치 중 동의한 형식에서 일시적인 검색이나 적용 지연이 생기면 확인된 창에서 남은 형식만 한 번 더 시도합니다. 다른 창으로 이동하거나 키보드와 마우스를 사용하면 자동 조작이 멈출 수 있습니다. 남은 형식과 사유를 확인한 뒤 다시 시도하거나 나중에 `aw defaults`를 실행하세요.
+- **작업 관리자**　서비스 설치·제거와 첫 실행을 개선한 Argus 0.10.1을 포함합니다.
 
 ## Windows 10에 설치하기
 
@@ -23,7 +30,7 @@ Windows 10 x64 1809(빌드 17763)부터 설치할 수 있습니다. Argus를 포
 설치 전 OS와 CPU만 확인하려면 설치 파일이 있는 폴더의 PowerShell에서 아래 명령을 실행합니다. 설정이나 파일 연결은 변경하지 않습니다.
 
 ```powershell
-(Start-Process -FilePath '.\Achmage-Wing-Setup-1.5.1-x64.exe' -ArgumentList '/S','/CHECKCOMPAT' -Wait -PassThru).ExitCode
+(Start-Process -FilePath '.\Achmage-Wing-Setup-1.5.2-x64.exe' -ArgumentList '/S','/CHECKCOMPAT' -Wait -PassThru).ExitCode
 ```
 
 0은 지원되는 OS와 CPU입니다. 설치 완료나 개별 앱 호환성을 판정하는 검사는 아닙니다.

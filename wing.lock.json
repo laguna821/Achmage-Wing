@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "version": "1.5.1",
+  "version": "1.5.2",
   "rust": "1.100.0",
   "sources": {
     "rustyfiles": {

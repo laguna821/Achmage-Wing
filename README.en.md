@@ -1,8 +1,15 @@
 # Achmage Wing
 
-**[Download for Windows 10 and 11 x64 · v1.5.1](https://github.com/laguna821/Achmage-Wing/releases/download/v1.5.1/Achmage-Wing-Setup-1.5.1-x64.exe)** · [한국어](README.md) · [Field checks](docs/acceptance.md) · [Windows 10 findings (Korean)](docs/windows-10-22h2.md) · [Sources and licenses](THIRD-PARTY-NOTICES.md)
+**[Download for Windows 10 and 11 x64 · v1.5.2](https://github.com/laguna821/Achmage-Wing/releases/download/v1.5.2/Achmage-Wing-Setup-1.5.2-x64.exe)** · [한국어](README.md) · [Field checks](docs/acceptance.md) · [Windows 10 findings (Korean)](docs/windows-10-22h2.md) · [Sources and licenses](THIRD-PARTY-NOTICES.md)
 
-Choose which desktop features and file associations to enable during setup. Wing integrates with IeumOffice and Vicinae when installed separately. Run it over any earlier version to update and keep your settings, or over the same version to repair it. This installer is unsigned. Check the download against SHA256SUMS on the [release page](https://github.com/laguna821/Achmage-Wing/releases/tag/v1.5.1).
+Choose which desktop features and file associations to enable during setup. Wing integrates with IeumOffice and Vicinae when installed separately. Run it over any earlier version to update and keep your settings, or over the same version to repair it. This installer is unsigned. Check the download against SHA256SUMS on the [release page](https://github.com/laguna821/Achmage-Wing/releases/tag/v1.5.2).
+
+## Changes in 1.5.2
+
+- **Notepad and Calculator**　An incomplete session restore leaves recovery files intact. You may be prompted to save changes before closing the window. For a draft missing from the index, check a copy of the tab-*.txt files in %LOCALAPPDATA%\WinRust\notepad-session. Saved vertical CJK fonts open horizontally. Pasting `１２＋３` into Calculator now yields `15`.
+- **Capture and recording**　With the shortcuts enabled, use **Win+Shift+S** for photos or **Win+Shift+R** for video. Switch modes with the same selection, then press Record to start. Press **Win+Shift+R** again while recording to stop and save an MP4. The photo shortcut leaves an active recording alone. The command line still uses `aw rec start` and `aw rec stop`.
+- **Windows 11 defaults**　On a temporary search or confirmation delay, setup retries only the remaining approved file types once in a verified window. Changing focus or using the keyboard or mouse may stop the automation. Check the remaining types and reason, then retry or run `aw defaults` later.
+- **Task Manager**　Argus 0.10.1 includes service installation, removal and first-run fixes.
 
 ## Windows 10 setup
 
