@@ -174,7 +174,7 @@ index c413777ff581d9dc35f4928d28236c0e66b354b6..ff942caf6fca21ede911aa6f37550022
          util::thread("launch", move || {
              apps::launch(&id, admin);
 diff --git a/crates/shell/src/app.rs b/crates/shell/src/app.rs
-index 208c439fb46b5a565f4cf06576a9483da1e47dbb..869b044b5e73e232e3e243a101a37b0de6d4182d 100644
+index 208c439fb46b5a565f4cf06576a9483da1e47dbb..d52612decbbca82fb437a7e020df93c340f1bc94 100644
 --- a/crates/shell/src/app.rs
 +++ b/crates/shell/src/app.rs
 @@ -62,6 +62,7 @@ pub enum Tick {
@@ -237,7 +237,17 @@ index 208c439fb46b5a565f4cf06576a9483da1e47dbb..869b044b5e73e232e3e243a101a37b0d
          match self.run.screens {
              0 if self.st.cfg.bar.all_screens => all,
              0 => all.into_iter().take(1).collect(),
-@@ -1347,7 +1361,8 @@ impl App {
+@@ -1319,6 +1333,9 @@ impl App {
+         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
+         keys::CLIPS.store(on && clips, Relaxed);
+         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
++        let enabled = |parent, key| !self.run.trial && crate::wing_options::installed(parent) && crate::wing_options::installed(key);
++        keys::WING_CAPTURE.store(u32::from(enabled("shot", "key_shot"))
++            | (u32::from(enabled("record", "key_record")) << 1), Relaxed);
+         if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+             keys::start(self.link.post(Msg::Key));
+         } else {
+@@ -1347,7 +1364,8 @@ impl App {
      fn reserve(&mut self) {
          let c = &self.st.cfg;
          wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
@@ -247,7 +257,7 @@ index 208c439fb46b5a565f4cf06576a9483da1e47dbb..869b044b5e73e232e3e243a101a37b0d
          for s in &mut self.screens {
              s.reserve(&self.st, on);
          }
-@@ -1390,7 +1405,8 @@ impl App {
+@@ -1390,7 +1408,8 @@ impl App {
  
      /// Read the list of windows and match them with apps.
      pub fn windows(&mut self) {
@@ -257,7 +267,7 @@ index 208c439fb46b5a565f4cf06576a9483da1e47dbb..869b044b5e73e232e3e243a101a37b0d
          let st = &mut self.st;
          let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
          let mut owner = HashMap::new();
-@@ -2237,6 +2253,12 @@ impl App {
+@@ -2237,6 +2256,12 @@ impl App {
      }
  }
  
@@ -270,7 +280,7 @@ index 208c439fb46b5a565f4cf06576a9483da1e47dbb..869b044b5e73e232e3e243a101a37b0d
  /// Whether Smooth should step aside for a game.
  /// While already stepped aside, keep hands off as long as a native Windows shell overlay (Start
  /// menu, Search, Task View) holds foreground focus so a second `Win` press closes the native menu
-@@ -2265,6 +2287,14 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
+@@ -2265,6 +2290,14 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
  mod tests {
      use super::*;
  
@@ -286,7 +296,7 @@ index 208c439fb46b5a565f4cf06576a9483da1e47dbb..869b044b5e73e232e3e243a101a37b0d
      fn step_aside_survives_native_start_menu_until_focus_leaves() {
          // Enter game mode when a fullscreen game covers a screen.
 diff --git a/crates/shell/src/input.rs b/crates/shell/src/input.rs
-index 669cb05c28a412061739e2f80d59c8bd659c7441..edf4f355895c24194d813969a21721e38dfb1545 100644
+index 669cb05c28a412061739e2f80d59c8bd659c7441..ceac3f2279761318b99083028f41099e309ba947 100644
 --- a/crates/shell/src/input.rs
 +++ b/crates/shell/src/input.rs
 @@ -257,6 +257,11 @@ impl App {
@@ -301,7 +311,15 @@ index 669cb05c28a412061739e2f80d59c8bd659c7441..edf4f355895c24194d813969a21721e3
          // Pointing chooses in the switcher only after the cursor has moved.
          if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
              if self.switch_cursor.is_none() {
-@@ -1090,16 +1095,26 @@ impl App {
+@@ -1087,19 +1092,33 @@ impl App {
+                 }
+                 self.choose(if back { -1 } else { 1 });
+             }
++            Key::WingCapture(record) => {
++                self.close(false);
++                let command = if record { "record" } else { "shot" };
++                if let Err(e) = crate::wing_options::act(command, 0) { self.say("Achmage Wing", &e.to_string()); }
++            }
              Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
              Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
              Key::SwitchDone => {
@@ -321,7 +339,6 @@ index 669cb05c28a412061739e2f80d59c8bd659c7441..edf4f355895c24194d813969a21721e3
      fn native(&mut self, k: VIRTUAL_KEY, shift: bool) {
 +        let which = match k {
 +            VK_E if !shift && crate::wing_options::installed("key_files") => Some("files"),
-+            VK_S if shift && crate::wing_options::installed("key_shot") => Some("shot"),
 +            _ => None,
 +        };
 +        if let Some(op) = which {
@@ -332,7 +349,7 @@ index 669cb05c28a412061739e2f80d59c8bd659c7441..edf4f355895c24194d813969a21721e3
          let program = match k {
              VK_L => return util::session::lock(),
              VK_UP | VK_DOWN => return wins::resize(wins::foreground(), k == VK_UP),
-@@ -1131,9 +1146,25 @@ impl App {
+@@ -1131,9 +1150,25 @@ impl App {
      }
      pub fn open_switcher(&mut self) {
          if keys::SWITCHING.load(Relaxed) && !self.switch_all.is_empty() {
@@ -343,8 +360,8 @@ index 669cb05c28a412061739e2f80d59c8bd659c7441..edf4f355895c24194d813969a21721e3
 +                self.switch_all.clone_from(&self.st.switch);
 +            }
 +            self.open(What::Switcher, Some(here), None);
-+        }
-+    }
+         }
+     }
 +    pub fn commit_switch(&mut self, hwnd: isize) {
 +        if !self.st.switch.contains(&hwnd) { return; }
 +        let pid = self.st.wins.iter().find(|w| w.hwnd == hwnd).map(|w| w.pid);
@@ -353,13 +370,13 @@ index 669cb05c28a412061739e2f80d59c8bd659c7441..edf4f355895c24194d813969a21721e3
 +        self.end_switch(false);
 +        if let Some(pid) = pid {
 +            crate::wing::activate_selected(hwnd, pid);
-         }
-     }
++        }
++    }
 +
      fn end_switch(&mut self, back: bool) {
          if self.panel() == Some(&What::Switcher) {
              self.close(back);
-@@ -1143,11 +1174,47 @@ impl App {
+@@ -1143,11 +1178,47 @@ impl App {
      }
      pub fn clear_switch(&mut self) {
          self.cancel(Tick::Switcher);
@@ -407,7 +424,7 @@ index 669cb05c28a412061739e2f80d59c8bd659c7441..edf4f355895c24194d813969a21721e3
          let filter = !self.st.draft(Field::Filter).is_empty();
          match k {
              VK_ESCAPE => return self.end_switch(true),
-@@ -1207,6 +1274,7 @@ impl App {
+@@ -1207,6 +1278,7 @@ impl App {
          };
          let v: Vec<isize> = self.switch_all.iter().filter(|h| fits(h)).copied().collect();
          self.st.switch = v;
@@ -1517,10 +1534,91 @@ index 0000000000000000000000000000000000000000..b232a40d7e53f12c4aba8ae5582f6f52
 +    assert!(x[1].folder);
 +}
 diff --git a/crates/platform/src/keys.rs b/crates/platform/src/keys.rs
-index 142f8175ef087596f5a8beef53c701aeb7994325..97aacab179cafb11bf3a02bbf59a3e0fb936bcc2 100644
+index 142f8175ef087596f5a8beef53c701aeb7994325..df51cd55999372880da88c5ef1ac16b5caf0f79a 100644
 --- a/crates/platform/src/keys.rs
 +++ b/crates/platform/src/keys.rs
-@@ -404,14 +404,33 @@ pub fn start(post: Post<Key>) {
+@@ -35,6 +35,8 @@ pub enum Key {
+     Mute,
+     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
+     Native(u16, bool),
++    /// True for the recording shortcut. Never use a Windows URL for these.
++    WingCapture(bool),
+ }
+
+ /// Handle standalone Win while leaving Win combinations to Windows.
+@@ -43,6 +45,8 @@ pub static WIN: AtomicBool = AtomicBool::new(false);
+ pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
+ pub static VOLUME: AtomicBool = AtomicBool::new(false);
+ pub static CLIPS: AtomicBool = AtomicBool::new(false);
++/// Read the installed Wing choices outside the hook. Bit 0 is photo, bit 1 recording.
++pub static WING_CAPTURE: AtomicU32 = AtomicU32::new(0);
+ pub static NOTES: AtomicBool = AtomicBool::new(false);
+ /// Set by the shell while the window switcher is open.
+ pub static SWITCHING: AtomicBool = AtomicBool::new(false);
+@@ -80,6 +84,7 @@ struct Machine {
+     down: [bool; 256],
+     /// Keys whose press never got to Windows.
+     eaten: [bool; 256],
++    capture_at: [Option<u32>; 2],
+ }
+ impl Default for Machine {
+     fn default() -> Self {
+@@ -97,6 +102,7 @@ impl Default for Machine {
+             hidden: false,
+             down: [false; 256],
+             eaten: [false; 256],
++            capture_at: [None; 2],
+         }
+     }
+ }
+@@ -108,6 +114,7 @@ struct Verdict {
+     key: Option<Key>,
+ }
+ struct On {
++    capture: u32,
+     win_only: bool,
+     win: bool,
+     alt_tab: bool,
+@@ -178,6 +185,30 @@ impl Machine {
+                 self.by_hand = !injected;
+             }
+         }
++        // The first hook to see an enabled chord owns the whole press. Wing's
++        // session hook handles it instead when it is ahead of this hook.
++        if matches!(VIRTUAL_KEY(vk), VK_S | VK_R) {
++            let record = VIRTUAL_KEY(vk) == VK_R;
++            let slot = usize::from(record);
++            let last = self.capture_at[slot].take();
++            if down {
++                if last.is_some_and(|t| now.wrapping_sub(t) < 2500) {
++                    self.capture_at[slot] = Some(now);
++                    return Verdict { swallow: true, ..Default::default() };
++                }
++                let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]
++                    || self.down[VK_CONTROL.0 as usize];
++                if self.win && self.shift && !self.alt && !ctrl && on.capture & (1 << slot) != 0
++                    && (!self.down[i] || last.is_some())
++                {
++                    self.kept = true;
++                    self.down[i] = true;
++                    self.eaten[i] = true;
++                    self.capture_at[slot] = Some(now);
++                    return Verdict { swallow: true, mask: !self.hidden, key: Some(Key::WingCapture(record)) };
++                }
++            }
++        }
+         let was = std::mem::replace(&mut self.down[i], down);
+         let mut out = self.decide(vk, down, was, on, now);
+         if !down {
+@@ -346,6 +377,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+                 let injected = k.flags.contains(LLKHF_INJECTED);
+                 let on = On {
++                    capture: WING_CAPTURE.load(Relaxed),
+                     win_only: WIN_ONLY.load(Relaxed),
+                     win: WIN.load(Relaxed),
+                     alt_tab: ALT_TAB.load(Relaxed),
+@@ -404,14 +436,33 @@ pub fn start(post: Post<Key>) {
      crate::util::thread("keys", move || unsafe {
          let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
          STATE.set((Machine::default(), Some(post)));
@@ -1558,3 +1656,55 @@ index 142f8175ef087596f5a8beef53c701aeb7994325..97aacab179cafb11bf3a02bbf59a3e0f
          THREAD.store(0, Relaxed);
      });
      let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+@@ -436,7 +487,7 @@ pub fn stop() {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
++    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false, capture: 0 };
+     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
+         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
+     }
+@@ -444,6 +495,24 @@ mod tests {
+     const ALT: u16 = VK_LMENU.0;
+     const TAB: u16 = VK_TAB.0;
+
++    #[test]
++    fn wing_capture_owns_exact_enabled_chords_only() {
++        for (key, record, flag) in [(VK_S.0, false, 1), (VK_R.0, true, 2)] {
++            for deaf in [false, true] {
++                let on = On { capture: flag, deaf, ..ALL };
++                let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_LSHIFT.0, true),
++                    (key, true), (key, true), (VK_LSHIFT.0, false), (key, true), (key, false), (LWIN, false)]);
++                assert_eq!(v[2].key, Some(Key::WingCapture(record)));
++                assert!(v[2].swallow && v[3].swallow && v[5].swallow && v[6].swallow);
++                assert!(v[3..].iter().all(|x| x.key.is_none()));
++            }
++            for (capture, extra) in [(0, VK_LSHIFT.0), (flag, VK_LCONTROL.0), (flag, VK_LMENU.0)] {
++                let v = run(&mut Machine::default(), &On { capture, ..ALL },
++                    &[(LWIN, true), (VK_LSHIFT.0, true), (extra, true), (key, true)]);
++                assert_eq!(v[3], Verdict::default());
++            }
++        }
++    }
+     #[test]
+     fn win_alone_opens_start_and_hides_it_from_windows() {
+         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (LWIN, true), (LWIN, false)]);
+@@ -459,7 +528,7 @@ mod tests {
+     }
+     #[test]
+     fn game_mode_keeps_win_combinations_native() {
+-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
++        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false, capture: 0 };
+         for win in [LWIN, VK_RWIN.0] {
+             let press = [(win, true), (win, false)];
+             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
+@@ -508,7 +577,7 @@ mod tests {
+     #[test]
+     fn game_switcher_works_with_or_without_start() {
+         for win_only in [false, true] {
+-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
++            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false, capture: 0 };
+             let mut m = Machine::default();
+             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
+             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });

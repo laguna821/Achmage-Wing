@@ -73,6 +73,11 @@ impl Chords {
             return Verdict::Swallow;
         }
         self.taken[i] = None;
+        // A letter held before its modifiers is still ordinary typing. In
+        // particular, pressing Win+Shift during a repeating R must not stop a film.
+        if matches!(k.vk, 0x53 | 0x52) && held(k.vk) {
+            return Verdict::Pass;
+        }
         let win = held(0x5b) || held(0x5c);
         match chord(k.vk, win, held(0x10), held(0x11), held(0x12)) {
             Some(c) if enabled & (1 << c) != 0 => {
@@ -225,6 +230,49 @@ mod tests {
         b.now += 5000;
         b.os.push(E);
         assert_eq!(b.release(E), Verdict::Pass, "or E stays down for every program");
+    }
+    #[test]
+    fn modifiers_added_after_a_letter_never_toggle_capture_on_repeat() {
+        for (key, command) in [(S, 1), (0x52, 2)] {
+            let mut b = Board::new();
+            assert_eq!(b.press(key), Verdict::Pass);
+            b.press(WIN);
+            b.press(LSHIFT);
+            assert_eq!(b.press(key), Verdict::Pass);
+            assert_eq!(b.release(key), Verdict::Pass);
+            assert_eq!(b.press(key), Verdict::Run(command));
+        }
+    }
+    #[test]
+    fn capture_press_stays_with_one_handler_until_release() {
+        for (key, command) in [(S, 1), (0x52, 2)] {
+            for win in [WIN, 0x5c] {
+                let mut b = Board::new();
+                b.press(win);
+                b.press(LSHIFT);
+                assert_eq!(b.press(key), Verdict::Run(command));
+                for _ in 0..12 {
+                    assert_eq!(b.press(key), Verdict::Swallow);
+                }
+                assert_eq!(b.release(key), Verdict::Swallow);
+                assert_eq!(b.press(key), Verdict::Run(command));
+                b.release(LSHIFT);
+                b.release(win);
+                assert_eq!(b.press(key), Verdict::Swallow);
+                assert_eq!(b.release(key), Verdict::Swallow);
+                assert_eq!(b.press(key), Verdict::Pass);
+                let k = Event { vk: key, extra: 0, flags: 0, time: 10 };
+                let held = |v| v == win || v == 0x10;
+                let mut c = Chords::new();
+                assert_eq!(c.feed(k, ALL & !(1 << command), held), Verdict::Pass);
+                for other in [0x11, 0x12] {
+                    assert_eq!(c.feed(k, ALL, |v| held(v) || v == other), Verdict::Pass);
+                }
+                for extra in [OWN_KEY, SMOOTH_KEY] {
+                    assert_eq!(c.feed(Event { extra, ..k }, ALL, held), Verdict::Pass);
+                }
+            }
+        }
     }
     #[test]
     fn a_disabled_shortcut_stays_with_windows() {
